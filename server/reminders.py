@@ -1439,6 +1439,14 @@ class RemindersFeature:
                     self.deps.apply_mcp(cli, mode="full", brain=brain)
                 except TypeError:
                     self.deps.apply_mcp(cli)
+            # Bản tuỳ chỉnh (2026-12-11): việc lịch ở Toàn quyền cũng được tiện ích Claude in Chrome như lượt chat
+            # của chủ máy, để lịch đăng bài profile dùng được Brave đã đăng nhập. Chỉ bật khi chủ máy đã bật
+            # "Enabled by default" trong /chrome của Claude Code; lỗi gì cũng không làm hỏng việc lịch.
+            try:
+                import claude_chrome
+                cli.chrome = bool(claude_chrome.default_on())
+            except Exception:  # noqa: BLE001
+                cli.chrome = False
         else:
             # allowlist = file tools + pattern MCP. Bash/Web/Task KHÔNG có trong list → tự bị
             # chặn (mirror nhánh suggest/auto của loop).
