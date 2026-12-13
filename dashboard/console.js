@@ -126,17 +126,25 @@
     // NHÌN vào chính bộ não (đồ thị là khoang não, trò chuyện là nói với bộ não đó), nên
     // đứng thành một tầng riêng ngang hàng với Bộ não là thừa một bậc. Hai mục dồn xuống
     // "Bộ não" và đứng đầu nhóm, vì đó là hai trang được mở nhiều nhất.
-    { id: "bo_nao", get label() { return t("nav.group.bo_nao"); },      icon: GICON.bo_nao,      ids: ["home", "files", "learn"] },
+    // 2026-12-13 (owner): Work (the daily pages) first, share under Brain, Webhooks under Connections, System at the foot.
     // 0.61.0: Chatbot gộp vào trang Hội thoại (tab thứ ba); id "chatbots" giữ làm bí danh
     // (lệnh nói "mở chatbot", bookmark cũ) và được navigateTo đổi hướng sang tab đó.
+    { id: "viec", get label() { return t("nav.group.viec"); },        icon: GICON.viec,        ids: ["tasks", "workspace", "teams", "conversations"] },
+    { id: "bo_nao", get label() { return t("nav.group.bo_nao"); },      icon: GICON.bo_nao,      ids: ["home", "files", "learn", "share"] },
     // 0.347.0: the "Code" group is gone (owner, 27/10/2026): every chat now works in a folder and
     // can code, so a separate Coding area is redundant. Terminal lives here; Coding stays a real
     // page (old links, voice commands) but is hidden from the rail, see RAIL_AN.
-    { id: "nang_luc", get label() { return t("nav.group.nang_luc"); },    icon: GICON.nang_luc,    ids: ["workspace", "teams", "conversations", "skills", "plugins", "terminal", "browser"] },
-    { id: "viec", get label() { return t("nav.group.viec"); },        icon: GICON.viec,        ids: ["tasks", "webhooks"] },
-    { id: "ket_noi", get label() { return t("nav.group.ket_noi"); },     icon: GICON.ket_noi,     ids: ["mcp", "packs", "channels", "logins"] },
-    { id: "he_thong", get label() { return t("nav.group.he_thong"); },    icon: GICON.he_thong,    ids: ["models", "settings", "share", "account"], foot: true },
+    { id: "nang_luc", get label() { return t("nav.group.nang_luc"); },    icon: GICON.nang_luc,    ids: ["skills", "plugins", "terminal", "browser"] },
+    { id: "ket_noi", get label() { return t("nav.group.ket_noi"); },     icon: GICON.ket_noi,     ids: ["mcp", "packs", "channels", "logins", "webhooks"] },
+    { id: "he_thong", get label() { return t("nav.group.he_thong"); },    icon: GICON.he_thong,    ids: ["models", "settings", "account"], foot: true },
   ];
+  // Each group folds on its own (2026-12-13; before, one at a time). A fold by hand is saved by group id.
+  const RAIL_OPEN_KEY = "javis_rail_open";
+  const RAIL_OPEN_DEFAULT = ["viec", "bo_nao"];
+  function railOpenSaved() {
+    try { return JSON.parse(localStorage.getItem(RAIL_OPEN_KEY)) || {}; } catch (e) { return {}; }
+  }
+  const railGroupByLabel = (label) => RAIL_GROUPS.find(g => g.label === label);
   const RAIL_BY_ID = Object.fromEntries(RAIL_ITEMS.map(i => [i.id, i]));
   // Rows that stand ALONE at the very top of the rail, outside every group: no header, never folded, always on screen.
   // 2026-11-05 (owner): "phần trò chuyện tách luôn ra làm mục đầu tiên". Not a group, so voice commands that open a
@@ -188,7 +196,7 @@
     if (RAIL_TOP.includes(id)) return "";   // a top row belongs to no group: leave the open group as it is
     if (["pet", "usage", "logs", "runtime"].includes(id)) id = "settings";
     const g = RAIL_GROUPS.find(gr => (gr.ids || []).includes(id));
-    return g ? g.label : (RAIL_GROUPS[0] && RAIL_GROUPS[0].label) || "";
+    return g ? g.label : (RAIL_GROUPS.find(gr => gr.id === "bo_nao") || RAIL_GROUPS[0] || {}).label || "";
   }
 
   // icon lấy từ VIEW_ICON ở đầu file - đừng khai icon riêng ở đây, hai bảng
@@ -641,6 +649,10 @@
     // 2026-11-23: studio.js and workspace.js load with "congviec", so every page in STUDIO_PAGES waits for it too.
     skills: ["congviec"],
     browser: ["browser"],
+    // 2026-12-13: three more files that only their own page draws left the start-up code: login-vault.js (Cookies),
+    // code-term.js (Terminal) and backup-link.js (the sync box of the Self-learning page). mcp-form-parse.js joined
+    // "packs", which the Connections page already waits for.
+    logins: ["logins"], terminal: ["terminal"], learn: ["learn"],
   };
   // Performance (2026-11-05): pointing at (or touching) a page in the side rail starts loading that page's code, so by the
   // time the click lands it is usually there. Costs nothing on a group that is already loaded.
@@ -1075,6 +1087,7 @@
     .cl-wrap{max-width:820px;margin:0 auto}
     .upd-card{margin-bottom:24px;padding:18px;border:1px solid rgba(255,107,43,.28);border-radius:16px;background:linear-gradient(135deg,rgba(255,107,43,.08),rgba(124,58,237,.05))}
     .upd-card .gcard-btn{width:auto}
+    .upd-health{margin:0 0 24px}.upd-health .gcard-btn{width:auto;display:inline-flex;align-items:center;gap:6px}
     .upd-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
     .upd-name{font-family:var(--font);font-size:17px;font-weight:700;color:var(--text)}
     .upd-changes{display:none;margin:10px 0;padding:10px 12px;border-left:3px solid var(--accent);background:rgba(120,140,160,.08);border-radius:7px;font-size:13px;line-height:1.55}
@@ -1283,11 +1296,24 @@
         <div class="upd-rollback" id="updVerRollback"></div>
         ${window.JavisStar ? window.JavisStar.theUngHo() : ""}
       </section>
+      <div class="upd-health" id="updHealth"><button type="button" class="gcard-btn ghost" id="updHealthOpen">${ic("shield")} ${esc(window.t("hp.open"))}</button></div>
       <div id="clTimeline"><div class="cl-note">${window.t("cs.cl_loading")}</div></div>
     </div>`;
     // Thẻ "Ủng hộ Javis" (star-nudge.js): ai muốn tặng sao lúc nào cũng tìm được ở đây.
     const _snGo = el.querySelector(".sn-ho .sn-go");
     if (_snGo) _snGo.onclick = () => window.JavisStar.open();
+    // System health (2026-12-13): the health scan and the interface errors browsers sent back. health-panel.js loads
+    // with the lazy group "health" and asks the server only once the owner opens it here.
+    const _hpOpen = el.querySelector("#updHealthOpen");
+    if (_hpOpen) _hpOpen.onclick = () => {
+      _hpOpen.disabled = true;
+      _goiNhom("health", () => {
+        const host = el.querySelector("#updHealth");
+        if (!host || !window.JavisHealthPanel) { _hpOpen.disabled = false; return; }
+        _injectExtraCss();   // .si-log rows
+        window.JavisHealthPanel.mount(host);
+      });
+    };
     // Nút "Kiểm tra lại" PHẢI làm mới cả danh sách bên dưới, không chỉ khung trên.
     wireUpdateManager(el, napTimeline);
     await napTimeline();
@@ -2657,7 +2683,7 @@
 
   // ============================================
   // Trang Webhook (0.204.0): tách khỏi trang Việc định kỳ. Webhook là cửa vào cho sự kiện từ bên ngoài
-  // (form, thanh toán), không phải việc chạy theo giờ, nên đứng thành một mục riêng trong nhóm Việc.
+  // (form, thanh toán), không phải việc chạy theo giờ, nên đứng thành một mục riêng trong nhóm Kết nối.
   // Phần ruột vẫn là dashboard/webhooks.js (0.198.0).
   // ============================================
   const WH_TAB_KEY = "javis.webhooks.tab";
@@ -7401,6 +7427,12 @@
   // `npx ...`) là tự điền; key nhập theo từng dòng tên + giá trị; lưu xong kiểm tra luôn.
   // Phần đọc cấu hình nằm ở mcp-form-parse.js (thuần, có test node).
   function openMcpForm(el, server) {
+    // mcp-form-parse.js loads with the lazy group "packs" (2026-12-13). The Connections page has waited for it before
+    // any button here exists; this is the net for a call that comes another way.
+    if (!window.JavisMcpParse && window.JavisNapCham && !window.JavisNapCham.daXong("packs")) {
+      window.JavisNapCham.cho("packs").then(() => { if (window.JavisMcpParse) openMcpForm(el, server); });
+      return;
+    }
     const P = window.JavisMcpParse;
     let editId = server ? server.id : "";
     let savedEndpointUrl = server ? (server.url || "") : "";
@@ -9648,6 +9680,7 @@
       </div>`;
 
     el.innerHTML = `<div class="settings-page">
+      <div class="settings-group ts-box" data-settings-section="general" id="vpTextSizeBox"></div>
       <details class="settings-group" data-settings-section="general" open>
         <summary><span><b>${esc(t("settings.grp_system"))}</b><small>${esc(t("settings.grp_system_sub"))}</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
         <div class="settings-group-body">
@@ -9708,6 +9741,8 @@
         </div>
       </details>
     </div>`;
+    // Text size box: drawn by text-size-box.js (lazy group "textsize"), so start-up does not carry it.
+    if (window.JavisNapCham) window.JavisNapCham.goi("textsize", () => window.JavisTextSizeBox.render(el.querySelector("#vpTextSizeBox")));
     const host = el.querySelector(".cs-host");
     const qs = document.getElementById("quickSet");
     if (qs && host) host.appendChild(qs);         // nhúng bộ điều khiển cũ vào trang (giữ handler)
@@ -10241,7 +10276,7 @@
         const g = RAIL_GROUPS.find(gr => gr.id === groupId);
         const s = _navStore();
         if (!g || !s) return false;
-        s.openGroup = g.label;
+        s.toggleGroup(g.label, true);
         if (s.collapsed) s.toggleCollapsed();   // đang thu gọn thì bung ra, không thì mở nhóm cũng vô hình
         return true;
       },
@@ -10307,7 +10342,10 @@
             // ngay bên dưới, nên nó chỉ ăn chỗ. Chip project lùi về mép phải, chiếm chỗ đó.
             '<span class="proj-chip-host"></span>' +
           '</div>' +
-          '<div class="chatpage-slot" id="chatPageSlot"></div>' +
+          // Greeting of an empty chat: console.css "Empty chat greeting".
+          '<div class="chatpage-slot" id="chatPageSlot"><div class="chat-hello" id="chatHello"><img src="/static/logo.svg" alt="">' +
+            '<b data-i18n="chat.hello_title">' + esc(window.t("chat.hello_title")) + '</b>' +
+            '<span data-i18n="chat.hello_sub">' + esc(window.t("chat.hello_sub")) + '</span></div></div>' +
           // Chỗ đứng cho TRÌNH SỬA khi mở file từ tab Thư mục. Rỗng và ẩn cho tới lúc đó.
           '<div class="chatpage-edit" id="chatPageEdit" data-ne-host></div>' +
         '</div>' +
@@ -10371,7 +10409,10 @@
     Alpine.store("nav", {
       active: "home",
       items: RAIL_ITEMS,
-      openGroup: groupLabelOf("home"),   // accordion 2 tầng: nhóm đang mở (mặc định nhóm chứa trang đầu)
+      opened: railOpenSaved(),   // { group id: true|false }
+      // "openGroup = label" (a page opened) reveals its group for this visit, never against a fold made by hand.
+      get openGroup() { return ""; },
+      set openGroup(label) { const g = railGroupByLabel(label); if (g && !(g.id in this.opened)) this.opened[g.id] = true; },
       collapsed: (() => { try { return localStorage.getItem("javis_rail_collapsed") === "1"; } catch (e) { return false; } })(),
       collapseIcon: COLLAPSE_ICON,
       // Alpine không biết từ điển i18n đổi (nó là object thuần), nên phải có một biến
@@ -10381,11 +10422,23 @@
       // Owner, 19/11/2026: a red dot on Chat, Partners and Team when something there is unread (rail-unread.js), in
       // place of a bell notification for every answer.
       unread: {},
-      groupUnread(g) { return !!(g && g.items && g.items.some(it => this.unread[it.id])); },
+      counts: {},   // { page id: number } shown next to the entry (rail-unread.js); only Tasks has one
+      countText(id) { const n = this.counts[id] || 0; return n > 99 ? "99+" : n ? String(n) : ""; },
+      countLabel(id) { void this.i18nTick; const n = this.counts[id]; return n && id === "tasks" ? t("nav.count.tasks", { n }) : ""; },
+      groupUnread(g) { return !!(g && g.items && g.items.some(it => this.unread[it.id] || this.counts[it.id])); },
       get groups() { void this.i18nTick; return railGroups(); },
       get meta() { void this.i18nTick; return VIEW_META[this.active] || VIEW_META.home; },
-      isOpen(label) { return this.openGroup === label; },
-      toggleGroup(label) { this.openGroup = (this.openGroup === label) ? null : label; },   // 1 nhóm mở 1 lúc; bấm lại để đóng
+      isOpen(label) {
+        const g = railGroupByLabel(label);
+        return !!g && (g.id in this.opened ? !!this.opened[g.id] : RAIL_OPEN_DEFAULT.includes(g.id));
+      },
+      toggleGroup(label, force) {
+        const g = railGroupByLabel(label);
+        if (!g) return;
+        this.opened[g.id] = force === undefined ? !this.isOpen(label) : !!force;
+        const o = railOpenSaved(); o[g.id] = this.opened[g.id];
+        try { localStorage.setItem(RAIL_OPEN_KEY, JSON.stringify(o)); } catch (e) {}
+      },
       toggleCollapsed() {   // thu/mở sidebar: thu → chỉ còn icon; mở → đầy chữ. Nhớ lựa chọn qua localStorage.
         this.collapsed = !this.collapsed;
         try { localStorage.setItem("javis_rail_collapsed", this.collapsed ? "1" : "0"); } catch (e) {}
@@ -11826,16 +11879,30 @@
   // cụt, và nó còn chỉ sai chỗ ("mở terminal gõ /login") vì giờ kết nối ở trang Models.
   // Người dùng cũng không cần biết "bộ não claude" là gì: với họ chỉ có một sự thật là chưa
   // dùng được Javis, và một việc phải làm là vào Models.
-  async function refreshEngineBanner() {
+  // The dead engines of the last health answer, kept so the banner can be redrawn without asking the server again.
+  let _engineDead = [];
+  // `shared` (2026-12-13) is the read at start-up only: the composer's + menu asks /connect/health at the same moment,
+  // and the two then share one request (fetch-gop.js). Every later poll asks for the newest answer on its own.
+  async function refreshEngineBanner(shared) {
     const b = document.getElementById("engineBanner");
     if (!b) return;
     let d;
     try {
-      const r = await fetch("/connect/health", { cache: "no-store" });
+      const r = await fetch("/connect/health", shared === true ? undefined : { cache: "no-store" });
       if (!r.ok) return;   // chưa đăng nhập dashboard thì thôi, đừng nháy lỗi
       d = await r.json();
     } catch (e) { return; }
-    const dead = Object.entries(d.engines || {}).filter(([, rec]) => rec && rec.ok === false);
+    _engineDead = Object.entries(d.engines || {}).filter(([, rec]) => rec && rec.ok === false);
+    drawEngineBanner();
+  }
+
+  // Drawing is separate from fetching: the health answer often lands BEFORE the dictionary on a cold load, and the
+  // banner then showed the raw key `cs.eng_nomodel` until the next 90 second poll. The dictionary event (first load
+  // and every language change) redraws it from the kept answer.
+  function drawEngineBanner() {
+    const b = document.getElementById("engineBanner");
+    if (!b) return;
+    const dead = _engineDead;
     if (!dead.length) { b.hidden = true; return; }
     b.innerHTML = WARN_ICON + " " + esc(window.t("cs.eng_nomodel"));
     // Chi tiết kỹ thuật (engine nào, lỗi gì) chuyển vào tooltip: cần khi đi hỏi, nhưng
@@ -11845,6 +11912,7 @@
       + " " + window.t("cs.eng_gotomodels");
     b.hidden = false;
   }
+  window.addEventListener("javis:i18n", drawEngineBanner);
 
   function boot() {
     document.body.classList.add("has-rail");
@@ -11861,7 +11929,7 @@
     if (cct) cct.onclick = () => datChatColThu(true);
     if (ccm) ccm.onclick = () => datChatColThu(false);
     try { if (localStorage.getItem("javis_chatcol_thu") === "1") document.body.classList.add("chatcol-thu"); } catch (e) {}
-    refreshEngineBanner();
+    refreshEngineBanner(true);
     setInterval(refreshEngineBanner, 90000);
     // Báo "chưa kết nối" mà không đưa được người ta tới chỗ kết nối thì chỉ là than phiền.
     const _eb = document.getElementById("engineBanner");

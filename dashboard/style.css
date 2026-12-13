@@ -26,6 +26,7 @@
   --text: #f3f3fb;
   --text2: #c0c0da;
   --text3: #9a9ab6;
+  --scene-glow: #503752;   /* the haze under the empty-chat scene (console.css), one per theme */
   --green: #34d36b;
   --red: #f4565a;
   --yellow: #f0c020;
@@ -98,9 +99,6 @@
   --btn-fill: rgba(255, 255, 255, 0.07);
   --btn-fill-hover: rgba(255, 255, 255, 0.12);
   --ctl-h: 40px;
-  /* Violet solid button (.s-btn). White on #7c3aed is 5.7:1; the old dark text on #8b5cf6 was 4.3:1. */
-  --accent2-solid: #7c3aed;
-  --on-accent2: #ffffff;
   /* Text and wash for destructive buttons. Many rules already read var(--danger-ink, #b3261e), whose
      fallback is 2.4:1 on the dark theme; declaring the token makes them readable there. */
   --danger-ink: #ff8a8a;
@@ -157,6 +155,7 @@
   --text: #1c1a24;
   --text2: #55505f;
   --text3: #6e6878;
+  --scene-glow: #ffe3bf;
   --green: #15803d;
   --red: #d11f1f;
   --yellow: #96590a;
@@ -2464,7 +2463,11 @@ textarea.sug-ghosted::placeholder { color: transparent; }
 .pb-actions { display: flex; gap: 8px; }
 /* Primary and secondary button pair. Both carry a 1px border (transparent on the solid one) and the same
    line-height, so a .s-btn and a .s-btn-ghost side by side are the same height. */
-.s-btn { background: var(--accent2-solid); color: var(--on-accent2); border: 1px solid transparent; padding: 7px 16px; border-radius: 8px; font-size: 16px; font-weight: 600; line-height: 1.25; cursor: pointer; }
+/* The app's main button is the brand's solid orange (2026-12-13, owner). It was violet, so the one button that says
+   "do this" disagreed with every other main button (the bell's Open, a task's Run, the composer). --accent-solid with
+   --on-accent passes AA in both themes: white on #c2410c is 5.2:1 (light), dark text on #ff7a3c (dark). Violet stays
+   what it already means elsewhere: AI in the inbox (--ib-ai) and news from Javis (--accent2). */
+.s-btn { background: var(--accent-solid); color: var(--on-accent); border: 1px solid transparent; padding: 7px 16px; border-radius: 8px; font-size: 16px; font-weight: 600; line-height: 1.25; cursor: pointer; }
 .s-btn:hover { opacity: 0.88; }
 .s-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 /* Orange solid variants take the dark-on-orange ink: white on the dark theme's orange is only 2.6:1. */
@@ -4907,25 +4910,6 @@ div.cb-quyen > svg { flex: none; margin-top: 2px; }
 .msg-viec.viec-cancelled .bubble { border-left-color: var(--hairline); }
 .msg-viec.viec-hoi .bubble { border-left-color: var(--link-ink); }
 .viec-hoi .viec-head .viec-ico { color: var(--link-ink); }
-/* Tab Theo doi trang (0.239.0, web-watch.js) */
-.ww-head { display: flex; align-items: center; gap: 8px; margin: 22px 0 8px; font-size: 16px; color: var(--text);
-  font-weight: 600; border-bottom: 1px solid var(--hairline); padding-bottom: 6px; }
-.ww-form { margin: 10px 0 18px; padding: 14px; border: 1px solid var(--hairline); border-radius: 10px;
-  background: var(--surface-1); display: flex; flex-direction: column; gap: 10px; }
-.ww-form input:not([type=checkbox]) { font-size: 16px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--hairline);
-  background: var(--bg2); color: var(--text); width: 100%; box-sizing: border-box; }
-.ww-row { gap: 12px; flex-wrap: wrap; }
-.ww-row .si-field { flex: 1 1 200px; }
-.ww-check { display: flex; gap: 8px; align-items: center; font-size: 15px; }
-.ww-msg { font-size: 14px; color: var(--warn-ink); margin-left: 10px; }
-.ww-warn { margin: 6px 0 10px; padding: 10px 12px; border: 1px solid rgba(224,102,74,.5); border-radius: 8px;
-  background: rgba(224,102,74,.08); font-size: 14px; line-height: 1.5; }
-.ww-card .ww-url { font-size: 14px; margin-top: 4px; overflow-wrap: anywhere; }
-.ww-card .ww-meta { font-size: 13px; color: var(--text3); margin-top: 4px; }
-.ww-card .ww-alert { font-size: 14px; margin-top: 6px; white-space: pre-wrap; }
-.ww-card .ww-err { font-size: 13px; color: var(--warn-ink); margin-top: 4px; }
-.ww-card .ww-actions { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
-.ww-card .ww-del { color: var(--red); }
 /* Cookies page, once Kho dang nhap / Login vault (0.252.0, login-vault.js). Text is 16px or larger: the owner reads it on a phone. */
 .lv-page { max-width: 760px; }
 .lv-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;

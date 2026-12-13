@@ -6,6 +6,64 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 
 Định dạng: mỗi phiên bản là một khối `## [x.y.z] - ngày`, bên dưới nhóm thay đổi theo `### Thêm mới / Sửa lỗi / Cải thiện / Bảo mật`.
 
+## [0.723.0] - 2026-12-13
+### Thêm mới
+- Cài đặt, tab Cập nhật có nút **Xem sức khoẻ hệ thống**: quét lỗi của việc nền trong 24 giờ qua (gom theo nguyên nhân) và xem danh sách lỗi giao diện mà trình duyệt của người dùng gửi về, kèm nút xoá danh sách. Hai phần này vốn nằm ở trang Công việc cũ, từ khi có trang Nhiệm vụ thì không còn chỗ nào mở được. Sự cố đang mở vẫn xem và đóng ở trang Nhiệm vụ.
+### Cải thiện
+- Hai file không còn trang nào dùng thôi tải mỗi lần mở app, mã lúc mở app nhẹ thêm 16 KB. Phần sức khoẻ hệ thống chỉ tải và chỉ hỏi máy chủ khi bạn bấm mở.
+- Bỏ form tự thêm theo dõi trang bằng tay của trang Việc định kỳ cũ (đã không mở được từ lâu). Theo dõi trang vẫn tạo bằng lời trong chat, kể cả trang cần đăng nhập, và vẫn canh ngay, tạm dừng, xoá ở trang Nhiệm vụ.
+
+## [0.722.1] - 2026-12-13
+### Cải thiện
+- Menu bên trái (chấm đỏ chưa đọc và số cạnh Nhiệm vụ) giờ hỏi máy chủ một lần cho mỗi lần cập nhật, thay vì ba lần. Menu cập nhật mỗi khi có tin mới, khi quay lại tab và mỗi phút một lần, nên máy chủ nhẹ việc hơn rõ khi mở nhiều tab.
+- Lúc mở app bớt hai lệnh gọi trùng nhau (cài đặt và tình trạng kết nối bị hỏi hai lần cách nhau 0,1 giây). Tính cả menu, một lần mở app lần đầu bớt 4 lệnh gọi, các lần sau bớt 3.
+- Mã của bốn chỗ chỉ dùng ở một trang (Cookies, Terminal, hộp đồng bộ GitHub ở trang Tự học, phần đọc cấu hình của form thêm MCP) không còn tải lúc mở app, mà tải khi mở đúng trang đó hoặc lúc app rảnh. Mã tải lúc mở app giảm 65 KB (khoảng 2%).
+### Sửa lỗi
+- Khi máy chủ không trả lời (mất mạng, đang khởi động lại), chấm đỏ trên menu giữ nguyên thay vì tắt hết rồi bật lại.
+
+## [0.722.0] - 2026-12-13
+### Thêm mới
+- Nền phong cảnh núi (ban ngày có mặt trời, ban đêm có trăng sao) giờ hiện ở mọi màn hình trống lúc khởi đầu, không chỉ ở trang Trò chuyện: cuộc trò chuyện với cộng sự khi chưa có tin nhắn, trang Team khi chưa có team hoặc team chưa có tin nhắn, và trang Chatbot khi chưa mở hội thoại nào.
+- Nền chỉ có ở màn đầu tiên. Có tin nhắn đầu tiên là nền tự mất để chữ dễ đọc. Ô nhập và mọi nút vẫn ở nguyên chỗ cũ, phần núi mờ dần về màu nền ngay trên ô nhập. Màn hình Javis với mạng nơ-ron giữ nguyên như trước.
+
+## [0.721.0] - 2026-12-13
+### Thêm mới
+- Mục "Nhiệm vụ" trên menu có thêm con số: số việc đang chờ bạn (chờ duyệt kết quả, thiếu thông tin, thiếu quyền, chưa đạt nghiệm thu). Xử lý xong thì số giảm, hết việc chờ thì con số biến mất. Khi gập nhóm "Làm việc" lại, tên nhóm hiện một chấm để bạn vẫn biết có việc chờ.
+### Cải thiện
+- Mục "Mạng nơ-ron" trên menu đổi tên thành "Nơ-ron" cho gọn. Nói "mở nơ-ron" vẫn mở đúng trang.
+
+## [0.720.0] - 2026-12-13
+### Cải thiện
+- Menu bên trái gom các trang dùng hằng ngày vào một nhóm "Làm việc" đặt ngay trên cùng: Nhiệm vụ, Cộng sự, Team, Chatbot. Nhóm "Làm việc" và "Bộ não" mở sẵn, không phải bấm mở nhóm mỗi lần.
+- Mỗi nhóm gập mở riêng, mở nhóm này không còn đóng nhóm kia. Nhóm nào bạn tự gập hay mở thì lần sau vào vẫn giữ nguyên.
+- "Link chia sẻ" chuyển về nhóm "Bộ não", "Tích hợp" (webhook) chuyển về nhóm "Kết nối". Nhóm "Hệ thống" vẫn nằm ở đáy menu, và luôn hiện ở đó kể cả khi màn hình máy tính thấp.
+
+## [0.719.0] - 2026-12-13
+### Thêm mới
+- **Trang Trò chuyện có màn chào khi mở hội thoại mới.** Lúc chưa có tin nhắn nào, giữa màn hình là ngôi sao Javis, lời chào và ô nhập nằm ngay bên dưới, phía chân màn là cảnh núi lúc hoàng hôn. Ở giao diện tối là cảnh đêm có trăng và trời sao. Gửi tin đầu tiên là khung chat trở lại như cũ. Màn chính có mạng nơ-ron giữ nguyên, không đổi gì.
+- **Màn chào nhẹ, không làm app mở chậm hơn.** Ảnh nền là ba hình vẽ nhỏ (khoảng 10 KB mỗi cảnh núi, 2 KB trời sao), chỉ tải khi màn chào thật sự hiện ra, và không thêm đoạn mã nào chạy lúc mở app. Khi bàn phím điện thoại bật lên thì ảnh nền tự ẩn để nhường chỗ gõ.
+
+## [0.718.1] - 2026-12-13
+### Cải thiện
+- **Nút chính của cả app giờ cùng một màu cam đậm.** Trước đây nhiều nút chính (như Thêm kênh, Gửi trong hòm thư) màu tím, trong khi các nút chính khác màu cam, nên cùng là "việc cần bấm" mà hai màu. Giờ tất cả về cam thương hiệu, chữ vẫn rõ ở cả giao diện sáng lẫn tối. Màu tím chỉ còn mang nghĩa AI trong hòm thư và tin từ Javis.
+- **Trang Chatbot trên điện thoại: tab đang mở hiện thêm tên.** Trước đây bốn tab chỉ là bốn biểu tượng nên khó biết mình đang ở đâu. Giờ tab đang mở hiện cả tên (Hội thoại, Bot, Kênh, Thống kê), ba tab còn lại vẫn gọn là biểu tượng.
+### Sửa lỗi
+- **Thanh trên cùng trên điện thoại không còn ô bị bóp méo cạnh chuông.** Khi chưa kết nối Model AI mà lại có thông báo hay việc đang chạy, dải báo đỏ chiếm hết chỗ và dòng trạng thái bị ép thành một ô trống. Giờ dải báo tự thu về biểu tượng cảnh báo (bấm vào vẫn tới trang Models) để nhường chỗ cho dòng trạng thái.
+
+## [0.718.0] - 2026-12-13
+### Thêm mới
+- **Chọn cỡ chữ cho cả app: Nhỏ, Vừa, Lớn, Rất lớn.** Vào Cài đặt, ngay đầu tab Chung. Bấm một mức là mọi màn đổi theo liền, không phải tải lại, và máy nào nhớ riêng máy đó nên điện thoại với máy tính bảng chọn khác nhau được. Chữ, nút và khoảng cách cùng lớn lên đều nhau nên không màn nào bị tràn ngang. Trên điện thoại màn hẹp, mức Rất lớn tự dừng ở mức an toàn để chữ không bị cắt.
+- **Trên máy tính, mục này chỉ cách phóng to bằng Ctrl và dấu + (máy Mac: Cmd và dấu +)**, vì trình duyệt máy tính đã có sẵn và tự nhớ.
+
+## [0.717.4] - 2026-12-13
+### Cải thiện
+- **Khung Bàn với Agent gọn hơn.** Bỏ hàng bốn nút gợi ý (Nên xử lý sao, Vì sao bot nói vậy, Soạn tin chốt, Dạy bot) phía trên ô nhập, nên phần tin nhắn có thêm chỗ, nhất là trên điện thoại. Muốn hỏi gì anh chị cứ gõ thẳng vào ô, dòng chữ trong khung trống vẫn nhắc Agent làm được những gì.
+
+## [0.717.3] - 2026-12-13
+### Sửa lỗi
+- **Hòm thư Chatbot lúc trống không còn bị lệch.** Biểu tượng (i) cạnh câu "Không có hội thoại nào" và biểu tượng trong nút Thêm kênh từng bị vẽ to gấp đôi và mờ đi, nên trên điện thoại chữ (i) rơi xuống dòng dưới và nút trông méo. Giờ chỉ hình minh hoạ phía trên mới to và mờ, câu và chữ (i) nằm gọn trên một dòng.
+- **Dải báo "Chưa kết nối Model AI" không còn hiện mã kỹ thuật.** Lúc vừa mở app, dải báo có khi hiện chữ `cs.eng_nomodel` suốt một phút rưỡi rồi mới đổi thành câu đọc được. Giờ câu hiện đúng ngay, và đổi ngôn ngữ thì dải báo đổi theo luôn.
+
 ## [0.717.2] - 2026-12-13
 ### Cải thiện
 - **Chuyển trang nhanh hơn hẳn, nhất là trên điện thoại.** Bỏ hiệu ứng mờ dần khi đổi trang: trang mới hiện ngay thay vì chờ trình duyệt chụp lại cả màn hình. Đo trên điện thoại giả lập: từ khoảng nửa giây xuống dưới một phần mười giây mỗi lần chuyển.

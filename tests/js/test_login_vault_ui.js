@@ -85,18 +85,25 @@ check("page has an Upload file button wired to the picker", lvSrc.includes('clas
 check("upload refuses files over 1 MB", /MAX_FILE = 1024 \* 1024/.test(lvSrc) && /file\.size > MAX_FILE/.test(lvSrc));
 
 const cons = D("console.js");
-check("sidebar: Connections group has logins", /ids: \["mcp", "packs", "channels", "logins"\]/.test(cons));
+// 2026-12-13: Webhooks joined this group after logins (rail regrouped, see test_rail_groups_daily_first.js).
+check("sidebar: Connections group has logins", /ids: \["mcp", "packs", "channels", "logins", "webhooks"\]/.test(cons));
 // Owner, 2026-10-28: choosing the brain is Javis's own setting, not an outside connection: Models sits under System.
-check("sidebar: Models is in the System group", /ids: \["models", "settings", "share", "account"\], foot: true/.test(cons));
+// 2026-12-13: the share links left System for Brain; Models stays here and System stays pinned at the foot.
+check("sidebar: Models is in the System group", /ids: \["models", "settings", "account"\], foot: true/.test(cons));
 check("sidebar: logins has the cookie icon", /logins: "cookie"/.test(cons));
 check("page is called Cookies in both languages", VI["page.logins.label"] === "Cookies" && EN["page.logins.label"] === "Cookies");
 check("cookie and file-up icons are vendored", /"cookie":/.test(D("vendor/lucide-icons.js")) && /"file-up":/.test(D("vendor/lucide-icons.js")));
 check("page delegates to login-vault.js", /id === "logins"[\s\S]{0,200}JavisLoginVault\.mount\(el\)/.test(cons));
 check("voice commands know the page", /"logins", "pet", "share"\]/.test(D("ui-actions.js")) && /"logins", "pet", "share",/.test(R("server/ui_targets.py")));
-check("index.html loads the module", /login-vault\.js\?v=\d+/.test(D("index.html")));
-const ww = D("web-watch.js");
-check("watch form offers a sign-in", ww.includes('id="wwLogin"') && ww.includes("login_id:"));
-check("watch form lists only sign-ins Javis may use", /filter\(function \(x\) \{ return x\.allow_ai; \}\)/.test(ww));
+// 2026-12-13: login-vault.js left the start-up code: it loads with the lazy group "logins", which the page waits for.
+check("the module loads with the Cookies page, not when the app opens",
+  /"logins": \[\s*"\/static\/login-vault\.js\?v=\d+"\s*\]/.test(D("index.html")) && !/<script src="\/static\/login-vault\.js/.test(D("index.html"))
+  && /logins: \["logins"\]/.test(cons));
+// 2026-12-13 (owner): the hand-made watch form (web-watch.js) is gone. Nothing had mounted it since the Tasks page
+// replaced the Recurring work page; a watch that needs a sign-in is made in chat (tool javis_watch, argument `login`).
+check("the watch form file is gone and no longer loads", !fs.existsSync(path.join(__dirname, "../../dashboard/web-watch.js"))
+  && !D("index.html").includes("web-watch.js"));
+check("a watch made in chat can still name a sign-in", /"login": \{"type": "string"/.test(R("system/plugins/javis-watch/plugin.py")));
 
 const keys = Object.keys(VI).filter((k) => k.startsWith("lv.") || k.startsWith("page.logins."));
 check("every lv key exists in English", keys.length > 30 && keys.every((k) => EN[k]));

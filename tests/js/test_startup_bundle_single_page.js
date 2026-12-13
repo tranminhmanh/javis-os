@@ -29,7 +29,11 @@ html.replace(/<script (?:defer )?src="\/static\/([\w./-]+\.js)(?:\?v=[\w.]+)?"/g
 // 1. Where the files are.
 const MOVED = {
   congviec: ["improvement-candidates.css", "improvement-experiments.js", "improvement-candidates.js", "studio.js", "workspace.js"],
-  packs: ["messenger-connect.js"],
+  packs: ["messenger-connect.js", "mcp-form-parse.js"],
+  // 2026-12-13: four more files that only their own page draws.
+  logins: ["login-vault.js"], terminal: ["code-term.js"], learn: ["backup-link.js"],
+  // 2026-12-13: the health scan and interface errors, opened from Settings > Updates.
+  health: ["health-panel.js"],
 };
 Object.keys(MOVED).forEach(group => MOVED[group].forEach(f => {
   check(f + " loads with the group \"" + group + "\"", files(group).includes(f), files(group));
@@ -52,6 +56,10 @@ check("the Skills page waits for studio.js", /skills: \["congviec"\]/.test(map),
 check("the partners page and the Teams page still wait for the same group",
   /workspace: \["congviec"\]/.test(map) && /teams: \["congviec", "teams"\]/.test(map), map);
 check("the Connections page waits for the Messenger card", /mcp: \["packs"\]/.test(map), map);
+check("the Cookies, Terminal and Self-learning pages wait for their own file",
+  /logins: \["logins"\]/.test(map) && /terminal: \["terminal"\]/.test(map) && /learn: \["learn"\]/.test(map), map);
+check("the parser of a pasted MCP config runs before the page that uses it is drawn",
+  files("packs").indexOf("mcp-form-parse.js") >= 0 && /plugins: \["packs"\]/.test(map), files("packs"));
 check("every page drawn by studio.js is mapped", (() => {
   const pages = JSON.parse(((con.match(/const STUDIO_PAGES = (\[[^\]]*\]);/) || [])[1] || "[]"));
   return pages.length > 0 && pages.every(p => new RegExp("\\b" + p + ": \\[\"congviec\"").test(map));
@@ -99,7 +107,18 @@ check("the partners group is first in the background load", /UU_TIEN = \["congvi
 //    a lazy group (the block <script id="javis-lazy"> in index.html).
 //    3261 (2026-12-12, +0.9 KB): Reconnect on a Zalo card opens the QR sign-in of that connection, woven into
 //    openQrFlow; the OAuth paste box that came with it went to the lazy group "oauthpaste" instead.
-const CEILING = 3261 * 1024;
+//    3262 (2026-12-13, +0.5 KB): the text size setting. Its Settings box went to the lazy group "textsize"; what stays
+//    at start-up is the one call that draws it and mobile-chat.js telling the chosen scale from a pinch zoom.
+//    3263 (2026-12-13, +1.0 KB): the rail's groups fold on their own and remember it (owner: the daily pages must not
+//    sit behind a click), and the Chat page builds the greeting of an empty chat. Both are start-up code by nature:
+//    the rail is on every screen and the greeting is one line of markup; its pictures and layout are CSS.
+//    3264 (2026-12-13, +0.8 KB): the number next to Tasks on the rail (owner: jobs that wait for the owner). The rail
+//    is on every screen, so its count is fetched and drawn by start-up code (rail-unread.js and the nav store).
+//    3200 (2026-12-13, -64 KB): login-vault.js, code-term.js, backup-link.js and mcp-form-parse.js went to lazy groups
+//    (the Cookies, Terminal, Self-learning and Connections pages). The ceiling follows the code down.
+//    3184 (2026-12-13, -16 KB): health-panel.js went to the lazy group "health" (nothing had mounted it since the
+//    Tasks page replaced the Work page; Settings > Updates opens it now) and web-watch.js, also unmounted, was removed.
+const CEILING = 3184 * 1024;
 const size = eager.reduce((sum, f) => sum + fs.statSync(path.join(ROOT, "dashboard", f)).size, 0);
 check("start-up JS stays under " + Math.round(CEILING / 1024) + " KB (3,572 KB before 2026-11-23, 3,208 KB after)", size <= CEILING,
   Math.round(size / 1024) + " KB in " + eager.length + " files");
