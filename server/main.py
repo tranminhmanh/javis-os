@@ -159,6 +159,8 @@ import qr_login       # QR sign-in for connectors with their own sign-in command
 import oauth_mcp
 import system_sync   # tầng năng lực HỆ THỐNG (skill/loop mặc định) - update theo phiên bản app
 import agent_rules   # mục Luật chủ dặn / Bổ sung (tự học) + chốt chặn giữ dòng của chủ
+import lesson_format  # a JAVIS_LESSON is stored only with its situation, action and evidence
+import verify_rubric  # the six criteria every independent check of finished work applies
 import skill_router   # nguồn chân lý khám phá skill (canonical <brain>/skills) dùng chung mọi engine
 import skill_finder   # 2026-11-27: the skills that fit this turn, found by their whole text (suggestions, learning)
 import skill_usage     # telemetry: đếm skill nào THẬT SỰ được dùng qua javis_use_skill (tín hiệu DƯƠNG một chiều)
@@ -8592,7 +8594,8 @@ async def connect_result_stats(days: int = Query(7)):
 @app.post("/connect/zalo/start")
 async def connect_zalo_start(request: Request):
     data = await request.json()
-    return zalo_login.start(label=(data.get("label") or "").strip() or None)
+    return zalo_login.start(label=(data.get("label") or "").strip() or None,
+                            conn_id=(data.get("conn_id") or "").strip() or None)
 
 
 @app.get("/connect/zalo/status")
@@ -8716,15 +8719,15 @@ async def _report_sign_in(conn_id, after):
         print(f"[oauth report] {type(e).__name__}: {e}", file=sys.stderr)
 
 
-@app.get("/connect/oauth/callback")
-async def connect_oauth_callback(state: str = Query(""), code: str = Query(""), error: str = Query(""),
-                                 error_description: str = Query("")):
+async def _finish_oauth(state, code, error="", error_description=""):
+    """Turn a provider's answer into a saved sign-in, and everything that follows it (switch on, health light, name,
+    the chat that asked). Shared by the browser callback and the pasted address of a loopback sign-in (#2289)."""
     # 0.175.1: nhà cung cấp báo lỗi ở bước xin quyền (vd invalid_scope của Higgsfield/Clerk) thì không có code; đọc lỗi thật.
     # invalid_scope có cách gỡ: oauth_mcp bỏ phạm vi bị từ chối và trả trang đăng nhập mới, chuyển thẳng sang đó.
     res = await oauth_mcp.handle_callback(state, code, error, error_description)
     mcp_hub.invalidate_cache()
     if res.get("retry_url"):
-        return RedirectResponse(url=res["retry_url"], status_code=302)
+        return res
     after = res.get("after") or {}
     if res.get("ok") and after.get("enable") and res.get("conn_id"):
         # A sign-in link sent in chat (javis_add_mcp) left the connection off until the token arrived: switch it on.
@@ -8757,6 +8760,16 @@ async def connect_oauth_callback(state: str = Query(""), code: str = Query(""), 
             print(f"[oauth label] {e}")
         if after.get("chat"):
             await _report_sign_in(res.get("conn_id"), after)
+    return res
+
+
+@app.get("/connect/oauth/callback")
+async def connect_oauth_callback(state: str = Query(""), code: str = Query(""), error: str = Query(""),
+                                 error_description: str = Query("")):
+    res = await _finish_oauth(state, code, error, error_description)
+    if res.get("retry_url"):
+        return RedirectResponse(url=res["retry_url"], status_code=302)
+    if res.get("ok"):
         html = ("<html><body style='font-family:sans-serif;background:#111;color:#eee;text-align:center;padding-top:80px'>"
                 + localefmt.chu("<h2>✓ Đã kết nối thành công</h2><p>Đóng tab này và quay lại Javis, bấm Làm mới ở trang Kết nối.</p>",
                                 "<h2>✓ Connected successfully</h2><p>Close this tab, go back to Javis and click Refresh on the Connections page.</p>")
@@ -8767,6 +8780,30 @@ async def connect_oauth_callback(state: str = Query(""), code: str = Query(""), 
                 # Lời báo có thể mang error_description do nhà cung cấp (qua URL) gửi về: escape, không chèn HTML thô.
                 + f"<p>{html_mod.escape(str(res.get('error', '')))}</p></body></html>")
     return HTMLResponse(html)
+
+
+@app.post("/connect/oauth/paste")
+async def connect_oauth_paste(request: Request):
+    """Finish a sign-in whose provider returned to the loopback address (oauth_mcp.loopback_redirect, #2289): the
+    browser shows a page that does not load, and the owner pastes its address here. Only a pending sign-in started
+    from this Javis is accepted, matched by its unguessable `state`."""
+    data = await request.json()
+    state, code, error, desc = oauth_mcp.parse_return_address(data.get("url"))
+    if not state or not (code or error):
+        return {"ok": False, "error": localefmt.chu(
+            "Địa chỉ vừa dán không có mã đăng nhập. Sao chép TOÀN BỘ địa chỉ trên thanh địa chỉ của trang bắt đầu bằng "
+            "http://127.0.0.1 (có đoạn code=... và state=...) rồi dán lại.",
+            "The pasted address holds no sign-in code. Copy the WHOLE address from the address bar of the page that "
+            "starts with http://127.0.0.1 (it has code=... and state=...) and paste it again.")}
+    if not oauth_mcp.awaits_paste(state):
+        return {"ok": False, "error": localefmt.chu(
+            "Lượt đăng nhập này không còn chờ (hết hạn sau 10 phút, đã xong, hoặc là của lần bấm khác). Bấm Đăng nhập "
+            "lại để bắt đầu lượt mới.",
+            "This sign-in is no longer waiting (it expires after 10 minutes, already finished, or belongs to another "
+            "try). Press Sign in again to start a new one.")}
+    res = await _finish_oauth(state, code, error, desc)
+    return {"ok": bool(res.get("ok")), "conn_id": res.get("conn_id") or "", "retry_url": res.get("retry_url") or "",
+            "error": str(res.get("error") or "")}
 
 
 @app.get("/settings")  # def thường, xem ghi chú ở list_agents
@@ -11668,14 +11705,35 @@ _BAI_HOC_RE = re.compile(r"^[ \t]*JAVIS_LESSON:[ \t]*(.+?)[ \t]*$", re.MULTILINE
 
 def _boc_bai_hoc(out):
     """Tách các dòng JAVIS_LESSON khỏi output agent. Trả (bài học, output đã sạch) -
-    phải bóc khỏi output vì `out` chảy tiếp vào {{prev}} của bước sau và lên UI."""
+    phải bóc khỏi output vì `out` chảy tiếp vào {{prev}} của bước sau và lên UI.
+
+    Every marker line leaves the output, but only a lesson with its situation, action and evidence comes back, in its
+    stored form (lesson_format, after Harness2): a lesson with nothing observed behind it is a guess, and a stored guess
+    misleads every later run."""
     if not out or "JAVIS_LESSON" not in out:
         return [], out
-    lessons = [m.group(1).strip()[:300] for m in _BAI_HOC_RE.finditer(out)][:3]
+    raw = [m.group(1).strip() for m in _BAI_HOC_RE.finditer(out)][:3]
     sach = re.sub(r"\n{3,}", "\n\n", _BAI_HOC_RE.sub("", out)).strip()
-    return [l for l in lessons if l], sach
+    return lesson_format.accept(l for l in raw if l), sach
 
-def _ghi_muc_bo_nho_agent(brain, slug, header, items, cap):
+
+def _rules_without_owner(rules, where):
+    """`JAVIS_RULE` lines from a turn the owner did not speak in (a workflow step, a team turn that does not answer the
+    owner's message, a private chat turn with no owner message), as lessons that may be stored.
+
+    Nothing in such a turn shows the rule came from the owner: what the agent read there can be a customer's message,
+    a web page, an earlier step's output or another agent's reply, so a line in it that reads like a standing order is
+    not one. Such a rule becomes a lesson only through the same evidence check as a `JAVIS_LESSON` line
+    (lesson_format.accept); a one-sentence rule has no situation and no evidence, so it is dropped. A rule the owner
+    gives in their own message is not this path: `_ket_luot_agent` stores it under the owner rules first."""
+    kept = lesson_format.accept(r for r in rules or [] if r)
+    dropped = len([r for r in rules or [] if r]) - len(kept)
+    if dropped:
+        print(f"[agent-memory] {where}: dropped {dropped} JAVIS_RULE line(s) from a turn without the owner "
+              "(no situation and evidence)", file=sys.stderr)
+    return kept
+
+def _ghi_muc_bo_nho_agent(brain, slug, header, items, cap, key=None, refresh=False):
     """Ghi bullet vào MỘT mục của memory/agents/<slug>/MEMORY.md (agent_rules.merge_bullets).
 
     Chốt chặn chung cho mọi lần ghi (sự cố 13/10, luật Zalo không markdown biến mất): mọi dòng
@@ -11687,7 +11745,7 @@ def _ghi_muc_bo_nho_agent(brain, slug, header, items, cap):
         f = _brain_memory_dir(brain) / "agents" / slug / "MEMORY.md"
         f.parent.mkdir(parents=True, exist_ok=True)
         text = f.read_text(encoding="utf-8") if f.exists() else ""
-        moi = agent_rules.merge_bullets(text, header, items, cap=cap)
+        moi = agent_rules.merge_bullets(text, header, items, cap=cap, key=key, refresh=refresh)
         mat = agent_rules.missing_owner_lines(text, moi, [_BAI_HOC_HEADER])
         if mat:
             print(f"[agent-memory] chặn ghi {header} ({slug}): làm rơi {len(mat)} dòng của chủ",
@@ -11701,8 +11759,12 @@ def _ghi_muc_bo_nho_agent(brain, slug, header, items, cap):
 def _ghi_bai_hoc(brain, slug, lessons):
     """Ghi bài học vào mục tự học của MEMORY.md. Vùng NGOÀI mục là của chủ - giữ nguyên
     từng ký tự. Trong mục: loại trùng (chuẩn hoá bỏ dấu câu/hoa thường) rồi cắt về
-    _BAI_HOC_TRAN dòng mới nhất."""
-    _ghi_muc_bo_nho_agent(brain, slug, _BAI_HOC_HEADER, lessons, _BAI_HOC_TRAN)
+    _BAI_HOC_TRAN dòng mới nhất.
+
+    The same situation and action seen again is one lesson: it moves to the newest place with the new evidence, so a
+    lesson that keeps proving true is not pushed out of the window by newer ones."""
+    _ghi_muc_bo_nho_agent(brain, slug, _BAI_HOC_HEADER, lessons, _BAI_HOC_TRAN,
+                          key=lesson_format.dedup_text, refresh=True)
 
 
 def _ghi_luat_chu(brain, slug, rules):
@@ -15241,17 +15303,7 @@ async def _run_workflow_step(node, prompt, mk, agent_sysprompt, sink, router=Non
         v_name, v_body, v_model, v_prov = agent_sysprompt(node.verify_agent, "workflow")
         await sink({"type": "step_verify", "i": index, "node": node.id,
                     "agent": v_name, "attempt": attempt})
-        v_sys = (
-            v_body + "\n\nVAI TRÒ KIỂM CHỨNG: Bạn là người ĐÁNH GIÁ độc lập. "
-            "Mặc định GIẢ ĐỊNH kết quả dưới đây ĐANG SAI và phải tự chứng minh. "
-            "Kiểm tra thực tế (đọc file/chạy thử nếu cần), KHÔNG chỉ đọc lướt. "
-            'CHỈ trả JSON 1 dòng: {"pass":true|false,"reason":"ngắn gọn vì sao","fixes":"cần sửa gì nếu fail"}.'
-        )
-        v_prompt = (
-            f"NHIỆM VỤ GỐC:\n{prompt}\n\n"
-            f"KẾT QUẢ CẦN KIỂM CHỨNG:\n{out}\n\n"
-            "Đánh giá kết quả có ĐẠT nhiệm vụ không. Trả JSON như hướng dẫn."
-        )
+        v_sys, v_prompt = verify_rubric.step_verifier(v_body, prompt, out)   # the six criteria (verify_rubric.py)
         vcli = mk(v_sys, v_model, v_prov, **_step_reasoning_kw(agent_sysprompt, node.verify_agent))
         v_out = ""
         v_err = ""
@@ -15272,11 +15324,7 @@ async def _run_workflow_step(node, prompt, mk, agent_sysprompt, sink, router=Non
             break
         attempt += 1
         await sink({"type": "step_retry", "i": index, "node": node.id, "attempt": attempt})
-        cur_prompt = (
-            f"{prompt}\n\n# KẾT QUẢ LẦN TRƯỚC (bị kiểm chứng đánh giá CHƯA ĐẠT):\n{out[:8000]}\n\n"
-            f"# PHẢN HỒI KIỂM CHỨNG:\n- Vấn đề: {reason}\n- Cần sửa: {fixes}\n"
-            "CẢI THIỆN kết quả lần trước theo phản hồi: giữ phần đã tốt, sửa đúng chỗ bị chê. Làm cho ĐẠT."
-        )
+        cur_prompt = verify_rubric.step_retry(prompt, out, reason, fixes)
     if learn:
         out = learn(node.agent, out)   # bóc JAVIS_LESSON + ghi bộ nhớ TRƯỚC khi out chảy tiếp
     if log_run:
@@ -15493,14 +15541,7 @@ def _workflow_agent_helpers(brain, tools, mode=None):
             + _agent_assets_block(brain, ameta)
             + f"\n# Bộ nhớ của bạn (file: {mem_path}):\n{amem or '(chưa có ký ức nào)'}\n"
             + (_AGENT_RECALL_NOTE.replace("{slug}", aslug) if (_recall is not None and _recall.indexed) else "")
-            + "\n# Tự bồi đắp lúc dùng: nếu cuối nhiệm vụ rút ra được bài học TÁI DÙNG cho vai này "
-              "(cách làm tốt hơn, lỗi cần tránh, ngữ cảnh riêng đã học được), KẾT THÚC câu trả lời "
-              "bằng tối đa 2 dòng riêng, mỗi dòng đúng dạng `JAVIS_LESSON: <bài học một câu>`. "
-              "Javis tự ghi vào mục `## Bài học (tự học)` của file bộ nhớ trên (tự loại trùng, giữ "
-              f"{_BAI_HOC_TRAN} dòng mới nhất). KHÔNG tự sửa file bộ nhớ trực tiếp - phần ngoài mục "
-              "đó là của chủ (chủ bảo sửa thì dùng `javis_improve` op=save). "
-              "Lượt chạy không có gì đáng nhớ thì ĐỪNG phát JAVIS_LESSON, và đừng "
-              "lặp lại bài học đã có trong bộ nhớ.\n"
+            + _AGENT_LESSON_RULE.replace("{cap}", str(_BAI_HOC_TRAN))
             + "\n# Luật chủ dặn: khi CHỦ nói rõ một luật lâu dài cho vai này (\"từ giờ\", \"luôn\", "
               "\"đừng bao giờ\", vd \"nhắn Zalo thì không dùng markdown\"), làm theo ngay VÀ kết thúc "
               "câu trả lời bằng một dòng riêng `JAVIS_RULE: <luật một câu, giữ nguyên ý chủ>`. Javis ghi "
@@ -15534,18 +15575,41 @@ def _workflow_agent_helpers(brain, tools, mode=None):
         """Bóc JAVIS_LESSON khỏi output, ghi vào bộ nhớ agent, trả output ĐÃ SẠCH
         (marker không được chảy vào {{prev}} của bước sau hay lên UI)."""
         # JAVIS_RULE ở đây (bước workflow, việc nền) KHÔNG có chủ đang nói chuyện trực tiếp nên
-        # không đủ căn cứ là luật chủ dặn: bóc khỏi output và hạ xuống thành bài học. Đường chat
-        # với chủ (_ket_luot_agent) bóc JAVIS_RULE TRƯỚC khi gọi tới đây.
+        # không đủ căn cứ là luật chủ dặn: bóc khỏi output, chỉ giữ làm bài học khi qua cổng bằng chứng
+        # (_rules_without_owner). Đường chat với chủ (_ket_luot_agent) bóc JAVIS_RULE TRƯỚC khi gọi tới đây.
         rules, out = agent_rules.extract_rules(out or "")
         lessons, sach = _boc_bai_hoc(out or "")
-        lessons = lessons + rules
+        lessons = lessons + _rules_without_owner(rules, f"workflow {aslug}")
         if not lessons:
-            return out
+            return sach   # a lesson line the gate dropped leaves the output too, never only the stored ones
         if memory_control.learning_enabled(_brain_memory_dir(brain)):   # 0.188.0: off = strip, do not write
             _ghi_bai_hoc(brain, aslug, lessons)
         return sach
 
     return _mk, _agent_sysprompt, _log_run, _learn
+
+
+# How an agent learns while it works (after Harness2, github.com/google-research/harness2): a lesson names the situation
+# it applies to, the operation to perform, and what THIS run showed. `lesson_format` drops a line without evidence, so
+# the rule says so: a guess the model is told will be discarded is a guess it stops writing.
+_AGENT_LESSON_RULE = (
+    "\n# Learning while you work\n"
+    "When this task taught you something REUSABLE for this role (a better way to work, a mistake to avoid, a fact about "
+    "the owner's setup you checked), end your answer with at most 2 separate lines, each exactly:\n"
+    "`JAVIS_LESSON: when: <the kind of situation it applies to> | do: <what to do, concrete enough to apply and check> "
+    "| evidence: <what you saw in THIS run that shows it: a tool result, an error, the owner's correction, a check "
+    "that failed or passed>`\n"
+    "- A line without real evidence from this run is discarded, so never guess. A verified fact beats a procedure "
+    "for finding it again: `when: reading this shop's POS export | do: use column Net, Gross is before discount | "
+    "evidence: Gross minus Net equalled the discount total`.\n"
+    "- Aim between too general (`do: be careful`) and too narrow (`do: the fee is 250 since Jan 1`). Write the "
+    "situation as a pattern that can come back on another task, not as this task's facts.\n"
+    "- Javis stores the line in the `## Bài học (tự học)` section of the memory file above: the same situation and "
+    "action count as one lesson, and only the newest {cap} are kept. Nothing reusable learned: write no JAVIS_LESSON, "
+    "and never repeat a lesson already in memory.\n"
+    "- Do NOT edit the memory file yourself: outside that section it is the owner's (when the owner asks for an edit, "
+    "use `javis_improve` op=save).\n"
+)
 
 
 # Khối chèn vào prompt của MỌI agent (chat trực tiếp lẫn bước workflow). Sinh ra từ một cuộc
@@ -15961,8 +16025,10 @@ def _ket_luot_agent(brain, slug, user_message, final_text, conv_sid="", react_ou
     if rules and (user_message or "").strip():
         _ghi_luat_chu(brain, slug, rules)
         rules = []
-    # Không có câu của chủ trong lượt thì JAVIS_RULE không có căn cứ: hạ xuống bài học.
-    lessons, sach = _boc_bai_hoc(text + "".join(f"\nJAVIS_LESSON: {r}" for r in rules))
+    # No owner message in the turn: the JAVIS_RULE has nothing behind it, so it is kept only as a lesson that passes the
+    # evidence check, as on the workflow and team paths (_rules_without_owner).
+    lessons, sach = _boc_bai_hoc(text)
+    lessons = list(lessons) + _rules_without_owner(rules, f"dm {slug}")
     if lessons and not memory_control.learning_enabled(_brain_memory_dir(brain)):
         lessons = []   # 0.188.0: learning is off for this brain; the lines are still stripped from the answer
     if lessons:
@@ -16297,17 +16363,7 @@ async def _execute_workflow_raw(brain, slug, input="", tools=None, session_id=""
             # --- KIỂM CHỨNG bằng agent KHÁC (giả định kết quả SAI) ---
             v_name, v_body, v_model, v_prov = _agent_sysprompt(verify_slug, "workflow")
             yield {"type": "step_verify", "i": i, "agent": v_name, "attempt": attempt}
-            v_sys = (
-                v_body + "\n\nVAI TRÒ KIỂM CHỨNG: Bạn là người ĐÁNH GIÁ độc lập. "
-                "Mặc định GIẢ ĐỊNH kết quả dưới đây ĐANG SAI và phải tự chứng minh. "
-                "Kiểm tra thực tế (đọc file/chạy thử nếu cần), KHÔNG chỉ đọc lướt. "
-                'CHỈ trả JSON 1 dòng: {"pass":true|false,"reason":"ngắn gọn vì sao","fixes":"cần sửa gì nếu fail"}.'
-            )
-            v_prompt = (
-                f"NHIỆM VỤ GỐC:\n{task_f}\n\n"
-                f"KẾT QUẢ CẦN KIỂM CHỨNG:\n{out}\n\n"
-                "Đánh giá kết quả có ĐẠT nhiệm vụ không. Trả JSON như hướng dẫn."
-            )
+            v_sys, v_prompt = verify_rubric.step_verifier(v_body, task_f, out)   # same text as the graph path
             vcli = _mk(v_sys, v_model, v_prov,   # agent kiểm chứng cũng dùng model của nó
                        **_step_reasoning_kw(_agent_sysprompt, verify_slug))
             v_out = ""
@@ -16327,11 +16383,7 @@ async def _execute_workflow_raw(brain, slug, input="", tools=None, session_id=""
             yield {"type": "step_retry", "i": i, "attempt": attempt}
             # Evaluator-optimizer (cookbook Anthropic): lượt sau THẤY kết quả cũ + phản hồi
             # để CẢI THIỆN tiếp, không làm lại từ đầu (làm lại mù dễ lặp đúng lỗi cũ).
-            cur_prompt = (
-                f"{task_f}\n\n# KẾT QUẢ LẦN TRƯỚC (bị kiểm chứng đánh giá CHƯA ĐẠT):\n{out[:8000]}\n\n"
-                f"# PHẢN HỒI KIỂM CHỨNG:\n- Vấn đề: {reason}\n- Cần sửa: {fixes}\n"
-                "CẢI THIỆN kết quả lần trước theo phản hồi: giữ phần đã tốt, sửa đúng chỗ bị chê. Làm cho ĐẠT."
-            )
+            cur_prompt = verify_rubric.step_retry(task_f, out, reason, fixes)
 
         # Bước hỏng thì DỪNG CẢ LẦN CHẠY ở đây: không `step_done` (bước hỏng không phải bước
         # xong), không `done` (kết quả hỏng không phải kết quả), và không đẩy `out` sang
@@ -18817,26 +18869,30 @@ def _chuan_hoa_link_file(brain_root: str, text: str, files_written=None) -> str:
     return ra
 
 
-def _link_file_khong_thay(brain_root: str, text: str) -> list:
-    """Những target link/ảnh markdown trong câu trả lời mà KHÔNG có file trong brain (tối đa 5).
-    Bỏ qua URL, anchor, link /files/raw. Tuyệt đối ngoài brain cũng tính là không mở được."""
+def _missing_file_links(brain_root: str, text: str) -> list:
+    """Markdown link and image targets in an answer that point at no file (at most 5). URLs, anchors and /files/raw
+    links are skipped. A relative target is looked up from the brain root.
+
+    An absolute path outside the brain that exists is NOT missing (#2276): an engine reviewing a project on the machine
+    links its real files (Antigravity is told to write `file:///` links), and the note said they "may not have been
+    written", which read as Javis having made the paths up. Such a link is left as written (`_link_muc_tieu_moi`)."""
     if not text or not brain_root:
         return []
     try:
         broot = Path(brain_root).resolve()
     except Exception:
         return []
-    thieu, seen = [], set()
-    for muc in channel_context.markdown_targets(text):
-        raw = str(muc.get("raw") or "").strip().strip("<>")
+    missing, seen = [], set()
+    for target in channel_context.markdown_targets(text):
+        raw = str(target.get("raw") or "").strip().strip("<>")
         file_uri = _go_file_uri(raw)
         if file_uri is not None:
             raw = file_uri
         elif not raw or "://" in raw or raw.lower().startswith(_LINK_BO_QUA):
             continue
         path_only = _LINE_SUFFIX_RE.sub("", raw)
-        # Chỉ xét thứ TRÔNG NHƯ đường dẫn file (có thư mục hoặc có đuôi). `[Models](models)` hay
-        # `[xem](muc-2)` là chữ, không phải file - báo "không thấy" cho chúng là báo động giả.
+        # Only what LOOKS like a file path (a folder or an extension). `[Models](models)` or `[see](part-2)` is a
+        # word, not a file: calling it missing is a false alarm.
         if "/" not in path_only and "\\" not in path_only and not re.search(r"\.[A-Za-z0-9]{1,6}$", path_only):
             continue
         t = path_only
@@ -18848,28 +18904,29 @@ def _link_file_khong_thay(brain_root: str, text: str) -> list:
         t = _bo_gach_truoc_o_dia(t)
         try:
             if t.startswith("/") or t.startswith("~") or re.match(r"^[A-Za-z]:[\\/]", t):
-                cand = Path(t.replace("\\", "/")).expanduser().resolve()
-                cand.relative_to(broot)
+                candidate = Path(t.replace("\\", "/")).expanduser().resolve()
             else:
-                cand = (broot / re.sub(r"^(\./)+", "", t.replace("\\", "/")).lstrip("/")).resolve()
-            co = cand.exists()
+                candidate = (broot / re.sub(r"^(\./)+", "", t.replace("\\", "/")).lstrip("/")).resolve()
+            exists = candidate.exists()
         except Exception:
-            co = False
-        if not co and raw not in seen:
+            exists = False
+        if not exists and raw not in seen:
             seen.add(raw)
-            thieu.append(raw)
-        if len(thieu) >= 5:
+            missing.append(raw)
+        if len(missing) >= 5:
             break
-    return thieu
+    return missing
 
 
-def _cau_link_khong_thay(thieu: list) -> str:
-    """Dòng sự thật khi câu trả lời dẫn link tới file không có trong brain. Không đổ lỗi, không
-    đoán nguyên nhân; chỉ nói mình không thấy và chỉ chỗ tự kiểm."""
-    ds = ", ".join(f"`{x}`" for x in thieu[:5])
-    return ("⚠ Câu trả lời có dẫn link tới file không tìm thấy trong brain: " + ds +
-            ". Có thể file được ghi ở chỗ khác hoặc chưa được ghi thật. Kiểm tra ở trang Tệp tin "
-            "trước khi tin vào link đó.")
+def _missing_file_links_note(missing: list) -> str:
+    """The line of fact when an answer links to files that are not there. No blame, no guessed cause: it says what was
+    not found and where to check, in the language of whoever reads it (the chat page's, see websocket_endpoint)."""
+    names = ", ".join(f"`{x}`" for x in missing[:5])
+    return localefmt.chu(
+        "⚠ Câu trả lời có dẫn link tới file không tìm thấy: " + names + ". Có thể file được ghi ở chỗ khác hoặc chưa "
+        "được ghi thật. Kiểm tra ở trang Tệp tin trước khi tin vào link đó.",
+        "⚠ The answer links to files that were not found: " + names + ". They may have been saved somewhere else, "
+        "or not saved at all. Check the Files page before relying on those links.")
 
 
 @app.get("/lint")
@@ -22866,7 +22923,15 @@ async def websocket_endpoint(ws: WebSocket):
         await ws.close(code=1008)
         return
     await ws.accept()
-    await _chat_socket(ws)
+    # The page's interface language (cookie `javis_lang`), as `_ngon_ngu_thiet_bi` sets it for every HTTP request: an
+    # HTTP middleware never runs for a WebSocket, so every line the chat socket wrote (the missing-file and empty-promise
+    # notes, "Stopped this turn", errors) followed the machine's ui_lang, Vietnamese for an English page (#2265). Turns
+    # started here are tasks that copy this context, so they keep the language of the page that sent them.
+    lang_token = localefmt.dat_ngon_ngu_yeu_cau(ws.cookies.get("javis_lang", ""))
+    try:
+        await _chat_socket(ws)
+    finally:
+        localefmt.bo_ngon_ngu_yeu_cau(lang_token)
 
 
 async def _chat_socket(ws):
@@ -24359,6 +24424,10 @@ async def _chat_socket(ws):
                             _CONTEXT_RUNTIME.record_usage(
                                 runtime_trace, event.get("tokens_in", 0), event.get("tokens_out", 0))
                         elif etype == "error":
+                            if event.get("thread_full"):
+                                # #2272: the stored id is the full thread's; a turn not rerun below must not leave it
+                                # for the next message to resume (claude_thread_full.after_tools).
+                                await asyncio.to_thread(store.clear_cli_session_id, conv_sid)
                             if event.get("resume_failed"):
                                 resume_failed = True
                                 if suppress_resume_error:
@@ -24381,8 +24450,9 @@ async def _chat_socket(ws):
                     await ws.send_text(json.dumps({
                         "type": "system",
                         "content": localefmt.chu(
-                            "Phiên Claude cũ không còn trên máy - Javis đang khôi phục ngữ cảnh từ lịch sử đã lưu.",
-                            "The old Claude session is no longer on this machine - Javis is restoring "
+                            "Phiên Claude cũ không dùng tiếp được (mất hoặc đã đầy) - Javis đang khôi phục ngữ cảnh "
+                            "từ lịch sử đã lưu.",
+                            "The old Claude session cannot go on (lost or full) - Javis is restoring "
                             "the context from saved history.")
                     }))
                     cli.session_id = None
@@ -24623,9 +24693,9 @@ async def _chat_socket(ws):
                 # Link file trỏ vào hư không → nói ra bằng một dòng riêng, cùng cách với lời hứa
                 # suông: không sửa câu của model, chỉ thêm sự thật ở dưới.
                 try:
-                    _thieu = _link_file_khong_thay(_brain_root(brain), final_text)
-                    if _thieu:
-                        await push_to_chat(conv_sid, _cau_link_khong_thay(_thieu))
+                    _missing = _missing_file_links(_brain_root(brain), final_text)
+                    if _missing:
+                        await push_to_chat(conv_sid, _missing_file_links_note(_missing))
                 except Exception as _e:
                     print(f"[link file] {type(_e).__name__}: {_e}", file=sys.stderr)
                 # Nén NỀN phần lịch sử cũ sắp rơi khỏi cửa sổ (chỉ engine API - CLI tự quản
@@ -28112,6 +28182,7 @@ _GIA_INPUT_1M = {
     "fable": 10.0, "mythos": 10.0,
     "opus-5": 5.0, "opus-4-8": 5.0, "opus-4-7": 5.0, "opus-4-6": 5.0, "opus-4-5": 5.0,
     "opus": 15.0, "sonnet-5": 2.0, "sonnet": 3.0, "haiku": 1.0,
+    "gpt-6.3-astra": 8.0, "gpt-6.2-astra": 8.0,
     "gpt-5-mini": 0.25, "gpt-5": 1.25, "gpt-4o-mini": 0.15, "gpt-4o": 2.5, "o3": 2.0,
     "gemini-2.5-pro": 1.25, "gemini-2.5-flash": 0.30, "gemini": 0.30,
     # Same numbers and sources as usage_pricing.json (its "_gemini" note). Without these rows Gemini 3 and 4 fell to the
@@ -29756,9 +29827,9 @@ async def _tg_answer(text, meta=None, progress=None, channel="telegram", bot=Non
                 print(f"[hua suong telegram] {type(e).__name__}: {e}", file=__import__('sys').stderr)
             # Cùng luật với dashboard: link trỏ vào hư không thì nói ra, nối vào cuối tin.
             try:
-                _thieu = _link_file_khong_thay(_brain_root(brain), out.get("text") or "")
-                if _thieu:
-                    out["text"] = (out.get("text") or "") + "\n\n" + _cau_link_khong_thay(_thieu)
+                _missing = _missing_file_links(_brain_root(brain), out.get("text") or "")
+                if _missing:
+                    out["text"] = (out.get("text") or "") + "\n\n" + _missing_file_links_note(_missing)
             except Exception as e:
                 print(f"[link file telegram] {type(e).__name__}: {e}", file=__import__('sys').stderr)
         if conv_sid and ghi_kho and isinstance(out, dict):
@@ -30315,19 +30386,32 @@ class _BoQua(Exception):
 _MO_ANH_BANG_CONG_CU = ("anthropic-cli", "openai-oauth")
 
 
-def _bot_full_prompt(brain, sys_bot, lang, conv_sid=""):
-    """Prompt của bot mức Toàn quyền (0.85.3): ĐỦ prompt của kênh admin (CLAUDE.md, bộ nhớ, kỹ năng,
-    hướng dẫn điều phối) cho brain của bot, rồi VAI của Agent đè lên.
+# Opens a full-access bot's prompt (issue #2264). The owner's prompt below it starts "You are Javis" and carries the
+# owner's memory, and with the bot's role only at the end a first "Xin chào" or a sticker got Javis's greeting to the
+# owner ("Mình là Javis", "Anh cần em giúp gì cho hệ thống Javis?"). Now the identity comes first and again last.
+BOT_FULL_HEAD = (
+    "# === DEDICATED BOT: WHO YOU ARE IN THIS CHAT ===\n"
+    "You are not Javis here. You answer as the dedicated chatbot whose role is written at the END of this prompt, "
+    "which the owner set to FULL ACCESS. The person writing is one of the owner's customers or contacts, not the "
+    "owner: never greet them as the owner, never call yourself Javis, and never offer Javis's own features (the "
+    "dashboard, skills, tools, the brain). Their first message may be only a greeting, a sticker or a few letters: "
+    "answer it in that role too. The Javis instructions below only tell you which tools you have and how to use "
+    "them; wherever they differ from the role at the end, the role wins.\n\n")
 
-    Đủ prompt admin vì chủ muốn bot Toàn quyền làm được đúng những gì kênh admin làm, và phần hướng
-    dẫn công cụ, kỹ năng, giao việc nằm ở đó. Vai Agent đứng SAU và nói rõ nó thắng phần giới thiệu
-    Javis ở trên, để bot vẫn là con bot chủ dựng chứ không tự xưng Javis với khách."""
+
+def _bot_full_prompt(brain, sys_bot, lang, conv_sid=""):
+    """The prompt of a bot at full access (0.85.3): the bot's identity first (`BOT_FULL_HEAD`, issue #2264), then the
+    WHOLE owner's prompt (CLAUDE.md, memory, skills, orchestration) for the bot's brain, then the Agent's role over it.
+
+    The whole owner's prompt because the owner wants a full-access bot to do what the owner's chat does, and the tool,
+    skill and delegation guidance lives there. The role comes last and says it wins over the Javis introduction, so the
+    bot stays the bot the owner built and never calls itself Javis to a customer."""
     base = build_system_prompt(brain, lang=lang, session_id=conv_sid or "")
-    return (base + "\n\n# === BOT TOÀN QUYỀN: VAI CỦA BẠN TRONG CUỘC CHAT NÀY ===\n"
-            "Bạn đang trả lời qua một bot chuyên trách mà chủ đã đặt ở mức TOÀN QUYỀN: bạn có đủ công "
-            "cụ, kết nối, kỹ năng và quyền thao tác như khi chủ chat trực tiếp với Javis. Người đang "
-            "nhắn có thể KHÔNG phải chủ. Nói chuyện theo đúng vai và quy định dưới đây; chỗ nào khác "
-            "phần giới thiệu Javis ở trên thì làm theo phần dưới.\n\n" + str(sys_bot or ""))
+    return (BOT_FULL_HEAD + base + "\n\n# === FULL-ACCESS BOT: YOUR ROLE IN THIS CHAT ===\n"
+            "You are answering through a dedicated bot the owner set to FULL ACCESS: you have the same tools, "
+            "connections, skills and rights as when the owner chats with Javis directly. The person writing is not "
+            "the owner. Speak in the role and follow the rules below; wherever they differ from the Javis "
+            "introduction above, follow the part below.\n\n" + str(sys_bot or ""))
 
 
 async def _bot_tra_loi_co_tool(text, *, sess, sysprompt, prov, api_key, api_model, reasoning,
@@ -30596,7 +30680,10 @@ async def _tg_answer_engine(text, meta, progress, *, chat_id, sess, brain, mcfg,
         # message only (`clock`); Full-access bots take the owner's branches, which carry it already.
         _clock = ""
         if _muc == "full":
-            text = chatbot_runtime.full_turn_catch_up(sess, bot, meta, text, BOT_HISTORY_MAX_MESSAGES)
+            # Issue #2264: labelled like the narrow paths (#2071), so a first "Xin chào" or a sticker is read as a
+            # customer's message, not as the owner talking to Javis.
+            text = chatbot_runtime.full_turn_catch_up(sess, bot, meta, text, BOT_HISTORY_MAX_MESSAGES,
+                                                      label=chatbot_runtime.customer_label())
         else:
             text = chatbot_runtime.sync_private_history(sess, bot, meta, text, BOT_HISTORY_MAX_MESSAGES)
             # Issue #2071: the customer's words come labelled, so a bare "onew" or ".." is read as a customer's message,
@@ -31212,7 +31299,10 @@ async def _tg_answer_engine(text, meta, progress, *, chat_id, sess, brain, mcfg,
         if _co_mach and _rf and not (out or _streamed):
             # Mạch cũ không còn (đổi thư mục làm việc ở 0.55.58, hoặc transcript bị dọn): mồi lại
             # từ kho phiên rồi chạy lại - cùng cách nhánh dashboard và Codex.
-            await _p("↻ Phiên Claude cũ không còn trên máy - đang khôi phục ngữ cảnh từ lịch sử đã lưu…")
+            # #2272: also a thread Claude Code calls full ("Autocompact is thrashing"), see claude_thread_full.py.
+            await _p(localefmt.chu(
+                "↻ Phiên Claude cũ không dùng tiếp được (mất hoặc đã đầy) - đang khôi phục ngữ cảnh từ lịch sử đã lưu…",
+                "↻ The old Claude session cannot go on (lost or full) - restoring the context from saved history…"))
             cli.session_id = None
             _raw_cu2, _tom_cu2 = _tg_lich_su_kho(store, conv_sid, text)
             await _chay_claude(compaction.bootstrap_prompt(_raw_cu2, _cli_prompt, summary=_tom_cu2))
@@ -35664,9 +35754,14 @@ def _team_engine_for(team, agent_key, role):
             print(f"[plan accounts] team {tag}: {prov} account out of quota, running again on {nxt['id']}",
                   file=sys.stderr)
         slug = info.get("slug") or ""
-        # JAVIS_RULE trong lượt nhóm không có chủ nói trực tiếp với agent: hạ thành bài học (như bước workflow).
+        # JAVIS_RULE trong lượt nhóm không bao giờ thành luật chủ dặn: hạ thành bài học phạm vi nhóm. A reply turn answers the
+        # owner's own message in the team chat (team_runner.REPLY_ROLES), so a rule there is the owner's and is kept as
+        # before; every other team turn (a job step, a member speaking up) keeps it only through the evidence check, as
+        # a workflow step does (_rules_without_owner).
         rules, text = agent_rules.extract_rules(res["text"])
         lessons, clean = _boc_bai_hoc(text)
+        if req.get("role") not in team_runner.REPLY_ROLES:
+            rules = _rules_without_owner(rules, f"team {slug}")
         lessons = list(lessons) + list(rules)
 
         def commit():

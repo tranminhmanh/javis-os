@@ -6,6 +6,44 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 
 Định dạng: mỗi phiên bản là một khối `## [x.y.z] - ngày`, bên dưới nhóm thay đổi theo `### Thêm mới / Sửa lỗi / Cải thiện / Bảo mật`.
 
+## [0.714.2] - 2026-12-13
+### Bảo mật
+- **Trợ lý không còn tự nhận "luật" từ chữ của người khác.** Khi trợ lý chạy một bước workflow, làm một bước việc trong nhóm, hay tự thức dậy mà không có tin nhắn của bạn, thứ nó đọc có thể là tin khách nhắn, một trang web hay lời của agent khác. Một câu kiểu "từ giờ luôn làm X" trong đó trước đây vẫn được nhớ thành bài học. Nay nó chỉ được nhớ khi qua cùng cổng kiểm như mọi bài học: nói rõ tình huống, việc cần làm và điều lượt chạy đó cho thấy; một câu trơn thì bị bỏ. Luật bạn dặn thẳng trong chat với trợ lý, hay khi trợ lý trả lời tin của bạn trong nhóm, vẫn được nhớ như cũ.
+
+## [0.714.1] - 2026-12-13
+### Sửa lỗi
+- **Javis Gate không còn bày tool riêng của một tài khoản ra cho AI bên ngoài.** Trước đây ChatGPT hay Claude nối qua Gate thấy luôn mấy tool Javis hay dùng nhất, ví dụ tool gửi tin của đúng một tài khoản Zalo. Nay Gate chỉ hiện các tool chung của Javis; tool của từng nguồn vẫn tìm và chạy được qua ô tìm tool như trước.
+- **Việc AI bên ngoài làm qua Gate không còn làm đổi danh sách tool Javis ghim sẵn cho chính mình.**
+
+## [0.714.0] - 2026-12-13
+### Cải thiện
+- **Bước kiểm chứng giờ soát cả con số.** Ba chỗ tự kiểm việc đã làm xong (nghiệm thu việc chạy nền, agent kiểm chứng của từng bước workflow, vòng kiểm chứng của Loop) dùng chung một bộ 6 tiêu chí: giao đủ sản phẩm, làm đúng yêu cầu, số khớp nguồn, số khớp nhau, dùng được ngay, làm xong hết. Báo cáo có số lệch với dữ liệu gốc, tổng không bằng các phần, hay % tính sai sẽ bị trả lại để sửa trước khi tới tay bạn.
+- **Chỉ đánh trượt khi chỉ ra được lỗi.** Bước kiểm phải trích được con số sai và nguồn nó lệch, phép cộng đã tính lại, hay chỗ bỏ dở; điều không kiểm được, chênh lệch do làm tròn, hay số đang chạy (doanh thu hôm nay) đổi sau lúc làm thì không tính là lỗi, nên việc làm đúng không bị chạy lại oan. Lý do trượt ghi bằng ngôn ngữ của việc. Không tốn thêm lượt gọi model nào.
+
+## [0.713.2] - 2026-12-13
+### Sửa lỗi
+- **Zalo bị đăng xuất giờ đăng nhập lại được ngay trên thẻ.** Trước đây thẻ chỉ báo "Kiểm tra lại key/URL", nút Kết nối lại mở một form không có ô nào, còn quét QR lại bằng đúng nick đó thì bị từ chối vì "nick đã kết nối sẵn". Giờ thẻ nói rõ Zalo đã đăng xuất phiên, nút Kết nối lại mở mã QR, và quét xong là làm mới phiên cho chính kết nối cũ: brain, bot và lịch sử tin nhắn giữ nguyên. Tin bot đang gửi dở lúc đó vẫn gửi xong rồi kết nối mới khởi động lại, kể cả khi bạn sửa một kết nối khác trên trang Kết nối.
+- **Đăng nhập Webcake Landing (đăng nhập web) chạy được trên VPS (#2289).** Máy chủ đăng nhập của nó không nhận địa chỉ https của Javis, nên Javis tự đăng ký lại bằng địa chỉ trên chính máy (127.0.0.1). Đăng nhập xong, tab sẽ hiện một trang không tải được: dán địa chỉ của trang đó vào ô Javis mở sẵn là kết nối xong.
+- **Thông báo lỗi đăng nhập không còn nhắc nhầm Meta Ads.** Máy chủ từ chối thì Javis nói đúng lý do, kèm tên thẻ khác của cùng dịch vụ (ví dụ thẻ Webcake Landing chạy trên máy với JWT).
+
+## [0.713.1] - 2026-12-12
+### Sửa lỗi
+- **Bot chăm khách giữ đúng vai ngay tin đầu.** Bot Toàn quyền không còn chào khách bằng giọng Javis khi khách chỉ gửi "Xin chào" hay sticker.
+- **Trang Messenger không còn điếc sau một lỗi của Meta.** Bot tự thử lại cho tới khi nghe được, và tin khách nhắn trong lúc chờ vẫn vào Hộp thư.
+- **Phiên Claude đầy tự khôi phục.** Câu "Autocompact is thrashing" không còn gửi tới khách, Javis mở phiên mới từ lịch sử đã lưu.
+- **Vài lỗi nhỏ khác.** Zalo và trình kết nối npm tự hết lỗi ETARGET, cảnh báo link file chỉ báo khi file thật sự không có và nói đúng ngôn ngữ giao diện, Antigravity biết lượt nào là của chủ.
+
+## [0.713.0] - 2026-12-12
+### Cải thiện
+- **Trợ lý chỉ ghi nhớ bài học có bằng chứng.** Mỗi bài học giờ nói rõ ba thứ: gặp tình huống nào, làm gì, và lượt chạy vừa rồi thấy gì chứng minh điều đó. Bài học kiểu đoán mò, không có bằng chứng thì bị bỏ, không lọt vào bộ nhớ.
+- **Bài học đúng nhiều lần không bị nhân bản.** Cùng tình huống và cách làm thì tính là một bài học, dù bằng chứng mỗi lần khác nhau. Trong file bộ nhớ của trợ lý (workflow, việc chạy nền), bài học gặp lại còn được đưa lên đầu kèm bằng chứng mới, nên không bị bài học mới đẩy ra khỏi danh sách.
+### Bảo mật
+- **Mật khẩu admin và token của Javis không còn lọt sang công cụ bên ngoài.** MCP chạy trên máy, Claude Code, Codex, Grok và Antigravity không còn thấy các biến bí mật của Javis, nên không vô tình in chúng ra khi gỡ lỗi. MCP bên thứ ba cũng không nhận khoá API nào từ máy chủ, trừ khoá bạn đặt riêng cho kết nối đó.
+
+## [0.712.7] - 2026-12-12
+### Cải thiện
+- Astra 6.3 dùng đúng mức suy luận đã chọn khi gọi OpenAI API. Chi phí quy đổi của Astra 6.3 và 6.2 được cập nhật theo giá công bố; danh sách model ChatGPT vẫn lấy trực tiếp từ Codex theo tài khoản.
+
 ## [0.712.6] - 2026-12-10
 ### Sửa lỗi
 - **Khách thả cảm xúc vào một tin có nhắc tên bot thì bot không còn trả lời ngay mà không hỏi bộ phán xử.** Tên bot nằm trong đoạn trích tin được thả cảm xúc không còn bị coi là khách gọi bot; bộ phán xử vẫn quyết mọi lượt thả cảm xúc như trước (#2249).
