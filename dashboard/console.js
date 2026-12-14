@@ -53,6 +53,7 @@
     // mục, không phải chỗ mở một file. Ký hiệu </> ai nhìn cũng hiểu ngay là lập trình.
     coding: "code-xml",
     models: "cpu",
+    resources: "gauge",
     channels: "send",
     // 2026-12-14 (owner): the page is named Apps, so it wears the app grid, not the plug.
     mcp: "layout-grid",
@@ -113,7 +114,7 @@
   // tiếng Việt khi thiếu key, nên một bản dịch làm dở không bao giờ để lại key trần trên rail.
   const RAIL_ITEMS = [
     "home", "chat", "settings", "workspace", "teams", "skills", "chatbots", "conversations", "files",
-    "terminal", "coding", "browser", "tasks", "webhooks", "learn", "models", "channels", "mcp", "plugins",
+    "terminal", "coding", "browser", "tasks", "webhooks", "learn", "models", "resources", "channels", "mcp", "plugins",
     "packs", "logs", "account", "usage", "logins", "pet", "share",
   ].map(id => ({ id, icon: ICON[id], get label() { return t(`page.${id}.label`); } }));
 
@@ -121,15 +122,7 @@
   // Nhóm cuối (foot:true) được ghim xuống ĐÁY rail; các nhóm còn lại cuộn ở giữa.
   // Thứ tự & thành viên đổi ở đây; RAIL_ITEMS vẫn là nguồn icon/label + tra cứu cho go().
   const RAIL_GROUPS = [
-    // `id` là tên máy đọc của nhóm, dùng cho lệnh bằng lời (`javis_ui` action open_group).
-    // Nhãn đổi theo ngôn ngữ nên KHÔNG dùng nhãn làm khoá tra cứu được.
-    // Nhóm "Trợ lý" đã BỎ ở 0.58.0: nó chỉ chứa Đồ thị + Trò chuyện, mà cả hai đều là cách
-    // NHÌN vào chính bộ não (đồ thị là khoang não, trò chuyện là nói với bộ não đó), nên
-    // đứng thành một tầng riêng ngang hàng với Bộ não là thừa một bậc. Hai mục dồn xuống
-    // "Bộ não" và đứng đầu nhóm, vì đó là hai trang được mở nhiều nhất.
-    // 2026-12-13 (owner): Work (the daily pages) first, share under Brain, Webhooks under Connections, System at the foot.
-    // 0.61.0: Chatbot gộp vào trang Hội thoại (tab thứ ba); id "chatbots" giữ làm bí danh
-    // (lệnh nói "mở chatbot", bookmark cũ) và được navigateTo đổi hướng sang tab đó.
+    // Voice commands use stable group ids. Keep Work first and System pinned at the bottom.
     { id: "viec", get label() { return t("nav.group.viec"); },        icon: GICON.viec,        ids: ["tasks", "workspace", "teams", "conversations"] },
     { id: "bo_nao", get label() { return t("nav.group.bo_nao"); },      icon: GICON.bo_nao,      ids: ["home", "files", "learn", "share"] },
     // 0.347.0: the "Code" group is gone (owner, 27/10/2026): every chat now works in a folder and
@@ -137,7 +130,7 @@
     // page (old links, voice commands) but is hidden from the rail, see RAIL_AN.
     { id: "nang_luc", get label() { return t("nav.group.nang_luc"); },    icon: GICON.nang_luc,    ids: ["skills", "plugins", "terminal", "browser"] },
     { id: "ket_noi", get label() { return t("nav.group.ket_noi"); },     icon: GICON.ket_noi,     ids: ["mcp", "packs", "channels", "logins", "webhooks"] },
-    { id: "he_thong", get label() { return t("nav.group.he_thong"); },    icon: GICON.he_thong,    ids: ["models", "settings", "account"], foot: true },
+    { id: "he_thong", get label() { return t("nav.group.he_thong"); },    icon: GICON.he_thong,    ids: ["models", "resources", "settings", "account"], foot: true },
   ];
   // 2026-12-14 (owner): one group open at a time. Opening a group folds the others, so the menu never grows longer than
   // the window. The saved value is the id of the open group ("" when the owner folded them all); the key is new because
@@ -158,21 +151,7 @@
   // group (ui_targets.GROUPS) never see it; opening the page itself works as before.
   const RAIL_TOP = ["chat"];
 
-  // Trang CÓ THẬT nhưng KHÔNG hiện trên thanh bên. Bỏ hẳn khỏi `RAIL_ITEMS` thì không dùng
-  // được, vì đó mới là nguồn icon và nhãn; nên chỗ ẩn nằm ở đây.
-  //
-  // Rỗng từ 0.55.37. Trước đó Javis Store bị ẩn với lý do "nó không phải một chức năng ngang
-  // hàng với Trợ lý hay Kỹ năng, đường vào đúng là cái tab trên chính trang bạn đang đứng".
-  // Lập luận đó đúng khi kho chỉ có vài gói và ai cũng tới nó từ một trang năng lực. Nó sai
-  // ngay khi kho thành chỗ chứa PHẦN LỚN kết nối của Javis (0.55.36 dọn 16 khuôn ra kho):
-  // một người mới cài, chưa đấu gì, không có trang nào để mà bấm tab - họ cần thấy lối vào
-  // ngay trên thanh bên. Chủ dự án yêu cầu đưa ra, và đặt cạnh Kết nối.
-  //
-  // "chatbots" (0.61.0): trang Chatbot gộp vào trang Hội thoại làm tab thứ ba. Id còn đó để
-  // lệnh nói / bookmark cũ đi tới đúng tab, nhưng không còn là một mục trên thanh bên.
-  // Các id cũ vẫn dùng được qua lệnh UI và lối tắt, nhưng mở tab trong Cài đặt.
-  // "coding" (0.347.0): coding happens in any chat with a folder attached, so the Coding page left
-  // the rail with the Code group; its id still opens it.
+  // Hidden pages keep their ids, icons and labels for voice commands, old links and settings tabs.
   const RAIL_AN = new Set(["chatbots", "usage", "pet", "logs", "coding"]);
   // Trả về [{label, foot, items:[...]}], bỏ id không tồn tại. Mục nào chưa xếp nhóm → dồn vào "Khác".
   function railGroups() {
@@ -213,7 +192,7 @@
   //
   // `page.<id>.title` cho phép tiêu đề trang KHÁC nhãn trên rail khi cần (rail chật nên
   // "Việc", trang rộng nên "Việc (Kanban)"); thiếu key đó thì tự rơi về `page.<id>.label`.
-  const VIEW_META = Object.fromEntries(["home", "chat", "settings", "workspace", "teams", "skills", "files", "terminal", "coding", "browser", "tasks", "webhooks", "chatbots", "conversations", "learn", "models", "channels", "mcp", "plugins", "packs", "logs", "account", "usage", "pet", "share", "logins"].map(id => [id, {
+  const VIEW_META = Object.fromEntries(["home", "chat", "settings", "workspace", "teams", "skills", "files", "terminal", "coding", "browser", "tasks", "webhooks", "chatbots", "conversations", "learn", "models", "resources", "channels", "mcp", "plugins", "packs", "logs", "account", "usage", "pet", "share", "logins"].map(id => [id, {
     icon: VIEW_ICON[id],
     get label() {
       const rieng = t(`page.${id}.title`);
@@ -661,6 +640,7 @@
     // 2026-12-14: the Models page is drawn by console-models.js, which joined the group its two helper files (the
     // provider presets and the CLI updates) were already in; the Apps page (mcp, above) by console-apps.js.
     models: ["models"],
+    resources: ["resources"],
   };
   // Performance (2026-11-05): pointing at (or touching) a page in the side rail starts loading that page's code, so by the
   // time the click lands it is usually there. Costs nothing on a group that is already loaded.
@@ -677,7 +657,7 @@
   // 2026-11-08: pages drawn from the copy of the last visit (fetch-gop.js) are drawn again once the server's answer
   // differs, unless the owner has already clicked or typed on the page (a redraw would undo that). Only pages that are
   // plain lists and cards; chat pages, the file editor and the live Tasks board keep their own refresh.
-  const REDRAW_PAGES = new Set(["learn", "skills", "plugins", "mcp", "packs", "channels", "logins", "models", "settings",
+  const REDRAW_PAGES = new Set(["learn", "skills", "plugins", "mcp", "packs", "channels", "logins", "models", "resources", "settings",
     "usage", "share", "account", "webhooks"]);
   let _pageTouched = false, _redrawTimer = 0;
   ["click", "keydown", "input", "change"].forEach((ev) => document.addEventListener(ev, (e) => {
@@ -779,6 +759,14 @@
       _tabHoiThoaiCho = "";
     }
     if (id === "chat")     return renderChat(el);
+    if (id === "resources") {
+      if (!window.JavisResources) {
+        el.innerHTML = placeholder(id, window.t("res.error"));
+        return;
+      }
+      _pageLeave = window.JavisResources.mount(el);
+      return;
+    }
     if (id === "workspace") return renderWorkspace(el);
     if (STUDIO_PAGES.includes(id)) return renderStudioPage(el, id);
     // 2026-12-13: these four pages are drawn by console-settings.js (lazy group "settings", awaited above).
@@ -2911,7 +2899,8 @@
     // nhét max-width nội tuyến đè lên: style nội tuyến thắng cả media query, và hộp sẽ kẹt ở
     // bề ngang máy tính ngay trên màn hình điện thoại.
     m.innerHTML = '<div class="mp-box' + (pkm ? " pkm" : "")
-      + (pkm ? '"' : '" style="max-width:' + (maxw || 520) + 'px"') + '>'
+      // min() with 94vw: a plain inline max-width replaced the stylesheet's 94vw, so on a phone the box grew past the screen.
+      + (pkm ? '"' : '" style="max-width:min(' + (maxw || 520) + 'px, 94vw)"') + '>'
       + (pkm ? '<div class="pkm-nam"></div>' : "") + html + '</div>';
     m.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = closeConnModal);
     // Bấm ra NGOÀI hộp là đóng - nhưng CHỈ ở biến thể pkm. Đóng luôn an toàn về mặt hậu quả
@@ -3847,15 +3836,39 @@
     const old = document.getElementById("csToast");
     if (old) old.remove();
     clearTimeout(_toastTimer);
-    const n = document.createElement("div");
+    const n = document.createElement("div"), words = String(text || "");
     n.id = "csToast";
-    n.className = "mp-toast";
+    n.className = "mp-toast" + (isError ? " is-error" : "");
     n.setAttribute("role", isError ? "alert" : "status");
-    if (isError) n.style.background = "var(--danger, #b42318)";
-    n.textContent = String(text || "");
+    if (isError) {
+      // 2026-12-14 (owner: the solid red block was hard on the eye): an error is the same dark notice with a warning
+      // mark, the sentence read from the left, and a button to close it.
+      const part = (tag, cls, html) => { const e = document.createElement(tag); e.className = cls; if (html) e.innerHTML = html; return n.appendChild(e); };
+      part("span", "mp-toast-ico", WARN_ICON);
+      part("span", "mp-toast-text").textContent = words;
+      const x = part("button", "mp-toast-x", X_ICON);
+      x.type = "button";
+      x.setAttribute("aria-label", window.t("common.close"));
+      x.onclick = () => n.remove();
+    } else n.textContent = words;
+    // Just above the chat box, and centred on it, while it sits at the foot of the screen: the notice never covers what
+    // is being typed.
+    const box = document.getElementById("hudVoice"), r = box && box.getClientRects().length ? box.getBoundingClientRect() : null;
+    if (r && r.top > window.innerHeight / 2 && r.bottom > window.innerHeight - 160) {
+      n.style.bottom = Math.round(window.innerHeight - r.top + 10) + "px";
+      n.style.left = Math.round(r.left + r.width / 2) + "px";
+    }
     document.body.appendChild(n);
+    // A plain notice that wraps is made as wide as its longest line: a wrapped box otherwise keeps its full width and
+    // the centred words float in a bar far wider than they are.
+    if (!isError && document.createRange) {
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      const lines = Array.from(range.getClientRects());
+      if (lines.length > 1) n.style.width = Math.ceil(Math.max.apply(null, lines.map(q => q.width))) + 36 + "px";
+    }
     // A sentence stays long enough to be read: 60 ms a character, 9 s at most.
-    _toastTimer = setTimeout(() => n.remove(), Math.min(9000, Math.max(isError ? 5000 : 2500, n.textContent.length * 60)));
+    _toastTimer = setTimeout(() => n.remove(), Math.min(9000, Math.max(isError ? 5000 : 2500, words.length * 60)));
   }
   // 2026-12-14: files outside this one (sessions-ui.js, file-editor.js) called window.JavisToast, which nothing had ever
   // set, so their notices never showed. It is this toast.
