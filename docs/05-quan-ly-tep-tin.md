@@ -10,7 +10,7 @@ Mỗi brain của Javis thực chất là một thư mục trên máy/VPS chứa
 
 - Tìm file trong toàn brain theo **tên** hoặc theo **nội dung**.
 - Duyệt cây thư mục (nhấp vào thư mục để đi sâu vào, có breadcrumb để quay lại).
-- Mở file để đọc: trình sửa mở **ngay trong trang**, chiếm chỗ danh sách file (không phải cửa sổ bật lên). Đúng trình sửa mà bạn dùng ở khung chat, nên .md có soạn thảo trực quan, thanh định dạng, Lùi/Tiến giữa các note; ảnh và PDF xem tại chỗ.
+- Mở file để đọc: trình sửa mở **ngay trong trang**, chiếm chỗ danh sách file (không phải cửa sổ bật lên). Đúng trình sửa mà bạn dùng ở khung chat, nên .md có soạn thảo trực quan, thanh định dạng, Lùi/Tiến giữa các note; ảnh, PDF, Excel và Word xem tại chỗ.
 - Sửa file dạng chữ (.md, .txt, .json...) rồi bấm lưu.
 - Tải file từ máy bạn lên brain, hoặc tải file trong brain về máy (mọi loại file, không riêng .md).
 - Tải cả một thư mục về máy: Javis nén thành .zip rồi mới gửi.
@@ -83,7 +83,15 @@ Về nút 🗑, có ba điều cần nhớ:
 - Nút **⤓ Tải thư mục**: nén cả thư mục đang mở thành .zip rồi tải về máy.
 - Nút **↻**: tải lại danh sách hiện tại.
 
-Bên dưới là danh sách. Mỗi dòng gồm biểu tượng loại file, tên, dung lượng (với file), và một nhóm nút thao tác. Nhóm nút này luôn hiện (hơi mờ) và rõ hẳn khi bạn rê chuột vào dòng; trên điện thoại và máy tính bảng nó hiện rõ sẵn vì màn hình cảm ứng không có thao tác rê chuột.
+Bên dưới là danh sách. Mỗi dòng gồm biểu tượng loại file, tên, dung lượng (với file), và một nhóm nút thao tác. Nhóm nút này luôn hiện (hơi mờ) và rõ hẳn khi bạn rê chuột vào dòng; trên máy tính bảng nó hiện rõ sẵn vì màn hình cảm ứng không có thao tác rê chuột.
+
+**Trên điện thoại** màn hình hẹp nên trang được xếp gọn lại:
+
+- Thanh phía trên chỉ còn một dòng: nút **Lên**, đường dẫn (vuốt ngang để xem phần bị khuất), nút **+** và nút **⋯**. Chạm **+** để chọn Thư mục, File hoặc Tải lên. Chạm **⋯** để về thư mục Brain, tải cả thư mục hoặc làm mới danh sách.
+- Mỗi hàng là tên file (dài thì xuống tối đa hai dòng), dung lượng ghi nhỏ ngay bên dưới, và một nút **⋯** ở cuối hàng. Chạm vào tên là mở file hoặc vào thư mục. Chạm **⋯** thì hiện menu: Sửa hoặc Xem, Đổi tên, Tải, Xoá.
+- Kết quả tìm kiếm cũng theo cách này.
+
+Các nút vẫn là những nút trên máy tính, chỉ gom vào menu cho đỡ chật.
 
 ## Cách dùng (từng bước)
 
@@ -111,7 +119,7 @@ Vài điều nên biết về tìm kiếm:
 
 1. Bấm vào **tên thư mục** (dòng có biểu tượng 📁) để đi vào trong.
 2. Dùng breadcrumb ở trên, nút **↑ Lên**, hoặc nút **⌂ Brain** để quay ra.
-3. Bấm vào **tên file** (hoặc biểu tượng của nó) cũng mở file luôn: file chữ, ảnh và PDF mở trong trình sửa ngay tại trang, các loại còn lại mở ở tab mới.
+3. Bấm vào **tên file** (hoặc biểu tượng của nó) cũng mở file luôn: file chữ, ảnh, PDF, Excel (.xlsx, .xlsm) và Word (.docx) mở trong trình sửa ngay tại trang, các loại còn lại mở ở tab mới.
 4. Thư mục trống thì danh sách hiện "Thư mục trống."
 
 ### Mở và sửa file văn bản
@@ -181,6 +189,16 @@ Javis chỉ sửa thứ mà **chỉ lỗi đó mới tạo ra được**: khối
 3. Trên thanh còn có **↗** để mở file ở tab riêng và **⤓ Tải** để tải về máy. Bấm **✕** (hoặc `Esc`) để quay lại danh sách.
 
 Các loại file còn lại (video, file nén, file dữ liệu...) không có nút Sửa cũng không có nút Xem, mà có nút **Mở** (chú thích: "Mở trong tab mới"). Nói cách khác, mỗi dòng file luôn có đúng một nút xem/mở, chỉ khác tên tuỳ loại.
+
+### Xem Excel, Word và PDF ở mức cơ bản
+
+Javis mở được ba loại file này để **xem**, không sửa. Bấm **Xem** ở dòng file, hoặc bấm vào link file trong khung chat.
+
+- **Excel (.xlsx, .xlsm):** hiện thành bảng. Chữ cái cột và số hàng luôn đứng yên khi bạn cuộn, hàng tiêu đề mà file đã cố định cũng đứng yên. Các sheet nằm thành hàng nút ở dưới, vuốt ngang để chọn. Chạm vào một ô để đọc hết nội dung ô đó ở thanh phía trên. Số, phần trăm, tiền và ngày hiện theo định dạng của file. Bảng tải từng đợt 200 hàng khi bạn cuộn xuống, tối đa 5.000 hàng và 200 cột mỗi sheet.
+- **Word (.docx):** hiện tiêu đề, đoạn văn, chữ đậm nghiêng, danh sách đánh số và bảng, chữ tự xuống dòng theo bề ngang màn hình. Hình trong file chỉ hiện thành ô ghi "Hình ảnh".
+- **PDF:** trên máy tính và iPhone vẫn là trình xem của trình duyệt như trước, có thêm nút chuyển **Bản gốc / Bản đọc** (trên điện thoại nút này nằm trong menu **...**). Điện thoại Android không xem được PDF trong trang nên Javis mở thẳng **Bản đọc**: chỉ có chữ của từng trang, dễ đọc trên màn hình hẹp. Trang nào là ảnh chụp thì ghi rõ không có chữ; bấm **Mở bản gốc** để xem bằng ứng dụng PDF của máy.
+
+Chưa xem được: file đời cũ (.xls, .doc), file có mật khẩu, biểu đồ, hình, màu ô và ô gộp trong Excel. Gặp các trường hợp đó Javis nói lý do và để sẵn nút tải về.
 
 ### Tạo file mới
 
@@ -281,7 +299,7 @@ Kết luận thực dụng: tài liệu bạn muốn giữ lâu dài thì chuy�
 | Về gốc brain | ⌂ Brain | Cần khi bạn duyệt lạc ra ngoài brain |
 | Làm mới danh sách | ↻ | Đổi brain thì tự làm mới, không cần bấm |
 | Đọc/sửa file chữ | Sửa → 💾 Lưu | Chỉ với file văn bản, dưới 2MB |
-| Xem ảnh / PDF | Xem | Kèm nút ↗ Tab mới và ⤓ Tải |
+| Xem ảnh / PDF / Excel / Word | Xem | Kèm nút ↗ Tab mới và ⤓ Tải |
 | Mở file loại khác | Mở | Mở ở tab mới |
 | Tạo file rỗng | + File | Nhớ gõ đuôi, vd `.md` |
 | Tạo thư mục | + Thư mục | |

@@ -6,6 +6,68 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 
 Định dạng: mỗi phiên bản là một khối `## [x.y.z] - ngày`, bên dưới nhóm thay đổi theo `### Thêm mới / Sửa lỗi / Cải thiện / Bảo mật`.
 
+## [0.724.4] - 2026-12-14
+### Sửa lỗi
+- **Hết cửa sổ "Can not find script file ... javis-watchdog.vbs" bật lên mỗi phút trên Windows.** Gỡ Javis giờ xoá luôn tác vụ canh server trong Task Scheduler. Tác vụ cũ hoặc đang trỏ vào thư mục cũ được Javis tự đăng ký lại khi khởi động, và nếu tệp chạy bị mất (xoá thư mục, phần mềm diệt virus cách ly) thì Windows lặng lẽ bỏ qua thay vì hiện hộp lỗi.
+
+## [0.724.3] - 2026-12-14
+### Cải thiện
+- **Cột Lịch sử mở nhanh dù kho chat lớn cỡ nào.** Trước đây mỗi lần mở, máy phải rà toàn bộ cuộc trò chuyện (kể cả chat của khách với bot) nên càng dùng lâu càng chậm. Giờ máy chỉ đọc đúng số dòng đang hiện: kho 100.000 cuộc chat, cột Lịch sử của một cộng sự từ khoảng 255 ms còn dưới 10 ms.
+- **Chuyển qua lại giữa các cộng sự không còn chữ "Đang tải".** Danh sách đã xem được giữ lại và hiện ngay, rồi tự làm mới ở phía sau.
+- **Trang Cộng sự mở nhanh hơn.** Danh sách cộng sự, chấm chưa đọc và số việc của từng cộng sự trước đây đều rà cả kho chat mỗi lần mở trang. Với kho 100.000 cuộc chat, mỗi lượt từ 100-330 ms còn khoảng 6-13 ms.
+- **Hòm thư bot (trang Chatbot) mở nhanh dù có bao nhiêu khách.** Trước đây mỗi lần mở, máy đếm lại toàn bộ hội thoại ba lượt và xếp lại tất cả chỉ để hiện 40 dòng. Giờ các con số được giữ sẵn và danh sách đọc theo đúng thứ tự: kho 100.000 hội thoại khách, lần mở đầu từ khoảng 420 ms còn khoảng 90 ms, kéo xuống trang kế khoảng 13 ms, danh sách tài khoản bot từ 80 ms còn 8 ms.
+- **Chấm chưa đọc và số đếm ở thanh bên cũng nhanh theo.** Số chat chưa đọc, số chat trong từng dự án và mục Lưu trữ không còn phụ thuộc tổng số chat.
+- **Lần khởi động đầu sau khi cập nhật có thể lâu hơn vài giây** với kho rất lớn, vì máy dựng chỉ mục một lần. Các lần sau như bình thường.
+
+## [0.724.2] - 2026-12-14
+### Sửa lỗi
+- **Trang Tệp tin trên điện thoại hiện lại tên file.** Trước đây bốn nút ở mỗi hàng (Xem, Đổi tên, Tải, Xoá) chiếm hết chiều ngang nên tên file không còn chỗ, chỉ thấy dung lượng và nút. Giờ mỗi hàng là tên file (dài thì xuống tối đa hai dòng), dung lượng ghi nhỏ bên dưới, và một nút **⋯** ở cuối hàng để mở menu các thao tác.
+### Cải thiện
+- **Thanh nút của trang Tệp tin trên điện thoại gọn về một dòng.** Bảy nút trước đây xếp thành ba dòng nên danh sách file bị đẩy xuống nửa màn hình. Giờ chỉ còn nút Lên, đường dẫn, nút **+** (Thư mục, File, Tải lên) và nút **⋯** (về Brain, tải cả thư mục, làm mới). Danh sách file bắt đầu cao hơn gần một nửa. Trên máy tính không đổi gì.
+
+## [0.724.1] - 2026-12-14
+### Cải thiện
+- **Bỏ hàng tiêu đề ở đầu mỗi trang.** Trang Tệp tin, Cài đặt, Model, Ứng dụng, Kỹ năng và các trang còn lại không còn hàng ghi biểu tượng, tên trang và một dòng mô tả nữa: mở trang là thấy ngay nội dung. Trên điện thoại hàng đó chiếm khoảng một phần bảy màn hình. Tên trang vẫn xem được ở menu.
+
+## [0.724.0] - 2026-12-14
+### Thêm mới
+- **Xem file Excel ngay trong Javis.** File .xlsx và .xlsm mở thành bảng: chữ cái cột, số hàng và hàng tiêu đề đã cố định luôn đứng yên khi cuộn, các sheet nằm ở hàng nút phía dưới, chạm vào một ô là đọc được hết nội dung ô đó. Số, phần trăm, tiền và ngày hiện theo định dạng của file. Trước đây chỉ có nút tải về.
+- **Xem file Word ngay trong Javis.** File .docx hiện tiêu đề, đoạn văn, chữ đậm nghiêng, danh sách và bảng, chữ tự xuống dòng theo bề ngang màn hình.
+- **PDF có thêm Bản đọc.** Bản đọc chỉ gồm chữ của từng trang, dễ đọc trên màn hình hẹp. Điện thoại Android không xem được PDF trong trang nên mở thẳng Bản đọc thay vì khung trống; máy tính và iPhone vẫn mở bản gốc như trước và có nút chuyển Bản gốc / Bản đọc.
+- Cả ba đều chỉ để xem, mở được từ trang Tệp tin lẫn từ link file trong khung chat. File đời cũ (.xls, .doc) hoặc có mật khẩu thì Javis nói rõ lý do và để sẵn nút tải về.
+### Cải thiện
+- Phần xem file chỉ tải về khi bạn mở một file như vậy, nên tốc độ mở ứng dụng không đổi.
+
+## [0.723.6] - 2026-12-14
+### Cải thiện
+- **Menu chỉ mở một nhóm mỗi lúc.** Bấm mở một nhóm thì các nhóm khác tự thu lại, nên menu không còn dài quá màn hình. Bấm lại vào nhóm đang mở để thu nốt. Javis nhớ nhóm bạn mở lần cuối; mở một trang bằng giọng nói hay đường link thì nhóm chứa trang đó tự bung ra.
+- **Nền phong cảnh ở màn chat mới không còn biến mất khi bạn bắt đầu gõ trên điện thoại.** Trước đây bàn phím vừa bật là nền và ngôi sao bị ẩn. Nay nền chỉ tắt khi bạn gửi tin đầu tiên. Dải núi và ngôi sao tự co theo khoảng trống phía trên bàn phím; điện thoại nhỏ không đủ chỗ thì nhường hết cho ô gõ.
+- **Màn chờ lúc mở Javis có cùng nền phong cảnh** (núi, mặt trời hoặc mặt trăng, sao trời ở nền tối) thay cho trang trống. Không thêm tệp nào: dùng lại đúng mấy hình màn chat mới vẫn dùng.
+
+## [0.723.5] - 2026-12-14
+### Cải thiện
+- **Menu nhóm Kết nối không còn hai chữ "Kết nối" chồng nhau.** Mục "Kết nối" bên trong nhóm nay tên là **Ứng dụng**, mang biểu tượng bốn ô vuông. Mục "Tích hợp" nay tên là **Webhook & API**, đọc tên là biết bên trong có gì. Chỉ đổi tên và biểu tượng: trang, đường link và mọi kết nối đã đấu giữ nguyên.
+- **Javis chỉ đường theo tên mới.** Thông báo, lời nhắc và tài liệu trước đây ghi "trang Kết nối" hay "trang Tích hợp" nay ghi "trang Ứng dụng" và "trang Webhook & API", nên bạn không bị chỉ tới một cái tên không còn trên menu. Nói "mở ứng dụng" là tới đúng trang, tên cũ vẫn dùng được.
+- **Thanh menu trên máy tính rộng thêm một chút** (160 lên 176px) để chữ "Webhook & API" hiện đủ, không bị cắt.
+
+## [0.723.4] - 2026-12-14
+### Cải thiện
+- **Menu trái gọn lại như ban đầu.** Con số cạnh mục Nhiệm vụ (thêm ở 0.721.0) đã được bỏ: mục Nhiệm vụ không còn dấu báo nào. Chat, Cộng sự và Team vẫn hiện chấm đỏ khi có tin chưa đọc, như trước.
+- Mỗi lượt làm mới menu, server bớt được một phép đếm việc.
+
+## [0.723.3] - 2026-12-14
+### Cải thiện
+- **Mở app nhẹ hơn.** Mã của trang Cài đặt (các tab Chung, Giọng nói, Linh vật, Mức dùng, Cập nhật) trước đây được tải và đọc ngay lúc mở app dù phần lớn lượt mở không vào đó. Giờ phần này nằm ở file riêng, chỉ tải khi bạn mở Cài đặt, hoặc tải ngầm sau khi app đã lên xong. Mã phải đọc lúc mở app giảm 83 KB (từ 3182 xuống 3099 KB); file lớn nhất của giao diện nhẹ đi 11% sau nén.
+- Trang Cài đặt và các tab của nó hiện và hoạt động như cũ. Lần đầu mở Cài đặt ngay sau khi app vừa lên, trên mạng chậm, có thể thấy dòng "Đang tải..." trong chốc lát.
+
+## [0.723.2] - 2026-12-14
+### Sửa lỗi
+- Ở giao diện tiếng Anh, mục "Neural network" trên menu trái dài quá nên bị cắt thành "Neural netw...". Tên tiếng Anh giờ là "Neurons", khớp với tên tiếng Việt "Nơ-ron" và hiện đủ chữ.
+
+## [0.723.1] - 2026-12-13
+### Cải thiện
+- **Hướng dẫn cài trên Windows và macOS giờ chỉ còn tải file.** Bỏ các dòng lệnh dán vào PowerShell hay Terminal khỏi Bắt đầu nhanh và README, vì người cài trên máy tính cá nhân thường không quen dòng lệnh. Phần "bị chặn" giải thích màn hình cảnh báo lần đầu là bình thường và chỉ vài cú bấm để cho qua.
+
 ## [0.723.0] - 2026-12-13
 ### Thêm mới
 - Cài đặt, tab Cập nhật có nút **Xem sức khoẻ hệ thống**: quét lỗi của việc nền trong 24 giờ qua (gom theo nguyên nhân) và xem danh sách lỗi giao diện mà trình duyệt của người dùng gửi về, kèm nút xoá danh sách. Hai phần này vốn nằm ở trang Công việc cũ, từ khi có trang Nhiệm vụ thì không còn chỗ nào mở được. Sự cố đang mở vẫn xem và đóng ở trang Nhiệm vụ.

@@ -4,7 +4,8 @@
    Cockpit (.hud) giữ nguyên; layer này bọc thêm bên ngoài.
    ============================================ */
 :root {
-  --rail-w: 160px;
+  /* 2026-12-14 (owner): 160 -> 176px so the longest label, "Webhook & API", is not cut on a computer. */
+  --rail-w: 176px;
   --rail-w-collapsed: 60px;
   --font-ui: var(--font);
   --rail-bg: rgba(14, 14, 22, 0.72);
@@ -118,13 +119,6 @@ body.in-console .hud-actions { display: none; }
    the row, the same red as the unread dot on a chat in the history; on a folded group's header too. */
 .rail-dot { flex: none; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--red); }
 .rail-grp-lbl .rail-dot { margin-right: 4px; }
-/* A number next to an entry (Tasks: jobs that wait for the owner, 2026-12-13). Solid accent, same pair as the main button. */
-.rail-count {
-  flex: none; margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: var(--accent-solid); color: var(--on-accent); font-size: 12px; font-weight: 700; line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
 .rail-item:hover { color: var(--text); background: var(--surface-2); }
 .rail-item.active { color: var(--accent); background: var(--accent-wash-2); }
 .rail-item.active::before {
@@ -642,7 +636,6 @@ button.ord-mi:hover, button.ord-mi:focus-visible { background: var(--bg3); }
   .rail.collapsed .rail-item { justify-content: center; padding: 9px 0; gap: 0; }
   .rail.collapsed .rail-item .rail-lbl { display: none; }       /* giấu chữ, chỉ còn icon */
   .rail.collapsed .rail-item .rail-dot { position: absolute; top: 6px; right: 12px; margin: 0; } /* chấm nằm ở góc icon */
-  .rail.collapsed .rail-item .rail-count { position: absolute; top: 2px; right: 6px; margin: 0; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10.5px; }
   .rail.collapsed .rail-brand-text { display: none; }           /* thu gọn: chỉ còn dấu ấn, chữ không vừa */
   .rail.collapsed .rf-meta { display: none; }                   /* giấu version/tác giả cho vừa bề ngang hẹp, chỉ còn nút */
   .rail.collapsed .rail-lang { display: none; }                 /* ô ngôn ngữ cũng không vừa bề ngang thu gọn */
@@ -663,13 +656,8 @@ body.has-rail .hud { margin-left: var(--rail-w); width: calc(100% - var(--rail-w
     var(--bg);
   overflow: hidden;
 }
-.cview-head {
-  display: flex; align-items: center; gap: 12px;
-  padding: 16px 26px; border-bottom: 1px solid var(--glass-brd);
-}
-.cview-title { font-family: var(--font); font-size: 18px; font-weight: 700; letter-spacing: 1px; }
-.cview-title .ico { color: var(--accent); margin-right: 8px; }
-.cview-sub { font-size: 14px; color: var(--text2); }
+/* 2026-12-14 (owner): no page heading on any page. The title and its one-line description took a row and said nothing
+   the menu had not already said, so .cview-head left index.html and a page opens straight on its content. */
 .cview-body { flex: 1; overflow-y: auto; padding: 24px 26px; }
 
 /* ===== Cards chung ===== */
@@ -758,6 +746,61 @@ body.has-rail .hud { margin-left: var(--rail-w); width: calc(100% - var(--rail-w
 .ne-location-side { display: flex; flex-direction: column; flex: 0 0 280px; min-height: 0; max-width: 75vw; border-right: 1px solid var(--border); padding-right: 10px; }
 .ne-location-side > button { align-self: flex-end; }
 @media (max-width: 700px) { .fm-edit > .ne-location-side { position: absolute; inset: 0 auto 0 0; z-index: 5; width: 280px; background: var(--bg); } }
+/* Files page: the path line and a row's buttons (moved here from console.js's injected styles on 2026-12-14). */
+.fm-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.fm-crumb { flex: 1; min-width: 160px; font-size: 15px; color: var(--text3); }
+.fm-crumb a { color: var(--link-ink); cursor: pointer; text-decoration: none; }
+.fm-crumb a:hover { text-decoration: underline; }
+.fm-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.fm-search-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.fm-search { flex: 1 1 360px; max-width: 700px; margin: 0; padding: 8px 11px; border-radius: 10px; }
+.fm-search input { font-size: 14px; }
+.fm-search-modes { margin: 0; flex: none; }
+.fm-search-meta { min-width: 130px; color: var(--text3); font-size: 12px; }
+.fm-search-row { cursor: pointer; }
+.fm-search-main { flex: 1; min-width: 0; }
+.fm-search-name { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 15px; }
+.fm-search-path, .fm-search-snip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fm-search-path { margin-top: 2px; color: var(--text3); font-size: 12px; }
+.fm-search-snip { margin-top: 3px; color: var(--text3); font-size: 12px; }
+.fm-search-kind { flex: none; color: var(--text3); font-size: 11px; border: 1px solid var(--hairline); border-radius: 99px; padding: 2px 7px; }
+.fm-search-row .fm-row-act { opacity: 1; }
+.fm-row-act { display: flex; gap: 5px; opacity: .6; transition: .15s; }
+.fm-row:hover .fm-row-act, .fm-row:focus-within .fm-row-act { opacity: 1; }
+@media (hover: none) { .fm-row-act { opacity: 1; } }
+.fm-row-act button { background: var(--surface-2); border: 1px solid var(--hairline); color: var(--text3); cursor: pointer; font-size: 13px; padding: 3px 9px; border-radius: 6px; white-space: nowrap; }
+.fm-row-act button:hover { color: var(--text-hi); border-color: rgba(120,180,255,.5); }
+.fm-row-act button.danger:hover { color: var(--red); border-color: rgba(255,120,120,.5); }
+.fm-more, .fm-page #fmRefresh i { display: none; }
+.fm-page #fmRefresh i { font-style: normal; }
+/* The toolbar's two groups are plain wrappers on a computer: the seven buttons sit in their old order. */
+.fm-grp { display: contents; }
+.fm-page #fmUp { order: -2; }
+.fm-page #fmHome { order: -1; }
+/* Phone (owner, 2026-12-14). Before: seven toolbar buttons wrapped over three ragged lines, and the four buttons of a
+   row left the file's name 0 px wide. Now the toolbar is one line (Up, the path, "+" for new things, "more" for the
+   rest) and a row is its name with the size under it and one "more" button. Both open the Vault tree's own menu. */
+@media (max-width: 700px) {
+  .fm-page .fm-search-tools { margin-bottom: 10px; }
+  .fm-page .fm-search-meta { width: auto; flex: 1; text-align: right; }
+  .fm-page .fm-bar { flex-wrap: nowrap; gap: 6px; }
+  .fm-page .fm-actions { display: contents; }
+  .fm-page .fm-grp, .fm-page .fm-row-act, .fm-page .fm-search-kind { display: none; }
+  .fm-page #fmUp { flex: none; min-height: 44px; }
+  .fm-page .fm-crumb { min-width: 0; white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .fm-page .fm-crumb::-webkit-scrollbar { display: none; }
+  .fm-page .fm-crumb.cut { -webkit-mask-image: linear-gradient(to right, transparent, #000 22px); mask-image: linear-gradient(to right, transparent, #000 22px); }
+  .fm-page .fm-more { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 44px; min-height: 44px; padding: 0; font-size: 20px; line-height: 1; }
+  .fm-page .fm-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 44px; gap: 1px 10px; align-items: center; padding: 4px 4px 4px 12px; }
+  .fm-page .fm-row .fm-more { grid-column: 3; grid-row: 1 / span 2; background: transparent; border-color: transparent; color: var(--text3); }
+  .fm-page .fm-ico { grid-row: 1 / span 2; }
+  .fm-page .fm-name { grid-column: 2; align-self: end; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.35; cursor: pointer; }
+  .fm-page .fm-size { grid-column: 2; grid-row: 2; align-self: start; min-width: 0; text-align: left; font-size: 12.5px; }
+  .fm-page .fm-row.is-dir .fm-name { grid-row: 1 / span 2; align-self: center; }
+  .fm-page .fm-row.is-dir .fm-size { display: none; }
+  .fm-page .fm-search-main { grid-row: 1 / span 2; cursor: pointer; }
+  .vt-create-menu button { min-height: 44px; }
+}
 .settings-tab-content > .settings-page,
 .settings-tab-content > .cl-wrap { margin-left: 0; margin-right: 0; }
 .settings-tabs {
@@ -961,8 +1004,6 @@ body.has-rail .hud { margin-left: var(--rail-w); width: calc(100% - var(--rail-w
 /* Trang duy nhất chiếm TRỌN khung: terminal đo chiều cao thật để tính ra số dòng, nên khung
    phải cao cố định và tự cuộn bên trong chứ không để cả trang trôi. console.js gắn/gỡ lớp này. */
 .cview-body.cview-flush { padding: 0; overflow: hidden; }
-/* The Browser page has no page header (owner, 2026-12-05): its height goes to the web page. */
-.cview.cview-brw .cview-head { display: none; }
 .code-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .code-panel { flex: 1; min-height: 0; display: flex; }
 .code-empty {
@@ -1326,8 +1367,6 @@ body.has-rail .hud { margin-left: var(--rail-w); width: calc(100% - var(--rail-w
   body.kb-open .hud-voice { margin-bottom: calc(6px + var(--cp-under-h, 0px)); }
   body.kb-open .cview .hud-voice { margin-bottom: var(--cp-under-h, 0px); }
   body.kb-open .cview .chatpage-main, body.kb-open .cview .ws-main { padding-bottom: 6px; }
-  .cview-head { padding: 14px 16px; }
-  .cview-title { font-size: 16px; }
 }
 
 @media (max-width: 860px) and (max-height: 620px) {
@@ -1338,7 +1377,7 @@ body.has-rail .hud { margin-left: var(--rail-w); width: calc(100% - var(--rail-w
   .brain-max-btn { top: 77px; }
 }
 
-/* ==== Trang Kết nối (kho connector + đa tài khoản) ==== */
+/* ==== Trang Ứng dụng (kho connector + đa tài khoản) ==== */
 .conn-card .conn-ico { font-size: 26px; width: 40px; text-align: center; flex-shrink: 0; }
 .conn-accounts { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px 14px; }
 .conn-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 16px;
@@ -1886,7 +1925,7 @@ body.has-rail .hud { margin-left: var(--rail-w); width: calc(100% - var(--rail-w
 }
 
 /* Hàng tab dẫn sang Kho cài đặt, đặt trên đầu năm trang năng lực.
-   LỚP RIÊNG chứ không dùng lại `.cat-chip`: trang Kết nối gán lại onclick cho mọi `.cat-chip`
+   LỚP RIÊNG chứ không dùng lại `.cat-chip`: trang Ứng dụng gán lại onclick cho mọi `.cat-chip`
    trong trang để lọc danh mục, nên dùng chung lớp là handler của tab bị đè mất. */
 .tab-kho { border: 1px solid var(--border); background: transparent; color: inherit;
   border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer;
@@ -2327,7 +2366,15 @@ body.has-rail .hud { margin-left: var(--rail-w); width: calc(100% - var(--rail-w
 @media (max-width: 760px) { .pg-loading { font-size: 16px; } }
 /* Start-up screen (2026-11-09, boot-splash.js): covers the app from the first paint until the first page has its data. */
 .boot-splash { position: fixed; inset: 0; z-index: 100000; display: flex; flex-direction: column; align-items: center;
-  justify-content: center; gap: 14px; padding: 24px; text-align: center; background: var(--bg, #f7f5f2); color: var(--text2);
+  justify-content: center; gap: 14px; padding: 24px; text-align: center; color: var(--text2);
+  /* 2026-12-14 (owner): the waiting screen wears the same scene as a new chat (hills, sun or moon, haze, stars in the
+     dark theme), so the app opens on one picture instead of a blank page. Plain background layers of pictures the chat
+     greeting uses anyway; each has a fallback, because a missing variable would drop the page colour with it. */
+  background: var(--scene-hills, none) 65% 100% / max(100%, 1100px) 34% no-repeat,
+    var(--scene-sun, none) right 11% top 84% / auto 24% no-repeat,
+    linear-gradient(transparent, var(--scene-glow, transparent) 74%) 0 100% / 100% 38% no-repeat,
+    var(--scene-stars, none) 50% 20% / 100% 60% no-repeat,
+    var(--bg, #f7f5f2);
   transition: opacity .15s ease; }
 .boot-splash.boot-out { opacity: 0; pointer-events: none; }
 .boot-logo { width: 64px; height: 64px; border-radius: 16px; object-fit: contain; }
@@ -2936,7 +2983,7 @@ body.aa-crop-open { overflow:hidden; }
 .ht-warn { color: var(--warn-ink); }
 .ht-switch { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text2); cursor: pointer; }
 .ht-form-acts { display: flex; justify-content: flex-end; margin-top: 14px; }
-/* A channel set up on its own Connections card (Messenger, 0.438.3) hides the token part and Save. */
+/* A channel set up on its own Apps-page card (Messenger, 0.438.3) hides the token part and Save. */
 #htTokenPart[hidden], .ht-form-acts .ht-save[hidden] { display: none; }
 /* The token row is a flex `.cb-row`, so its [hidden] needs its own rule: without it a channel with a declared form or a
    generated key still showed an empty Telegram-style token box and Check button under its own fields. */
@@ -2984,8 +3031,7 @@ body.aa-crop-open { overflow:hidden; }
   font-weight: 700; letter-spacing: 1px; color: var(--text); }
 .ht-title svg { color: var(--accent); }
 .ht-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-/* Trang Chatbot tự lo đầu trang và chiều cao: ẩn đầu trang chung, thân không cuộn (từng tab tự cuộn), đệm gọn hơn. */
-.cview.cview-hoi-thoai .cview-head { display: none; }
+/* Trang Chatbot tự lo đầu trang và chiều cao: thân không cuộn (từng tab tự cuộn), đệm gọn hơn. */
 .cview.cview-hoi-thoai .cview-body { padding: 10px 20px 14px; overflow: hidden; display: flex; flex-direction: column; }
 .cview.cview-hoi-thoai .ht-page { flex: 1 1 auto; height: auto; margin-bottom: 0; }
 .ht-tab { background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; padding: 8px 12px;
@@ -3058,7 +3104,7 @@ body.aa-crop-open { overflow:hidden; }
 .ht-form input:focus { border-color: var(--info-line); outline: none; }
 /* Selects of the account form (a declared form's Page, Account, Connection; the brain picker): the same box as the text
    fields, not the browser's raw control, with the chevron drawn in the theme's own colour. Text fields, selects and the
-   button beside them (Check page, Load accounts, Open Connections) share one 44px height so a row lines up. */
+   button beside them (Check page, Load accounts, Open Apps) share one 44px height so a row lines up. */
 .ht-form select { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 34px 8px 10px; border-radius: 9px;
   border: 1px solid var(--border); background-color: var(--bg3); color: var(--text); font: inherit; font-size: 14px;
   line-height: 1.3; -webkit-appearance: none; appearance: none; cursor: pointer; text-overflow: ellipsis;
@@ -3071,7 +3117,7 @@ body.aa-crop-open { overflow:hidden; }
 .ht-form .cb-row > button { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; }
 /* Phone: a declared form's select takes the whole row, so the picked page or account name is shown whole instead of cut to
    a few letters beside "Check page". The button that fills the list (Check page, Load accounts) goes above it, in the
-   order the owner uses them; Open Connections stays under it. */
+   order the owner uses them; Open Apps stays under it. */
 @media (max-width: 600px) {
   .ht-ftk .cb-row { flex-wrap: wrap; }
   .ht-ftk .cb-row > select { flex: 1 1 100%; }
@@ -3299,10 +3345,7 @@ body.aa-crop-open { overflow:hidden; }
 
 /* ---- Account > Security tab (2026-11-09). Rows read on a phone: label left, value right, wrapping under. ---- */
 .ac-page { max-width: 760px; }
-/* The Account page has no page header (owner, 2026-11-09): its Account | Security tabs take that place, flush at the top. */
-.cview.cview-tk .cview-head { display: none; }
-/* Plugins page (2026-11-20): its own title sits at the top of its left column, like the Tasks page. */
-.cview.cview-pl .cview-head { display: none; }
+/* The Account page: its Account | Security tabs sit flush at the top (owner, 2026-11-09). */
 .cview.cview-tk .cview-body { padding-top: 0; }
 .cview.cview-tk .ach-tabs.tabs-top { padding-top: 12px; }
 .tk-intro { margin: 0 0 10px; }
@@ -3416,9 +3459,7 @@ body.aa-crop-open { overflow:hidden; }
 .tm-bar[hidden] { display: none; }
 .tm-list-bar { padding: 2px 4px 6px; }
 .tm-list-title { font-size: 16px; }
-/* 0.176.0: no page header any more (owner, 2026-10-16: the rail already says "Nhóm", the room goes to the chat), and the
-   list keeps only its Create button on a computer. Chưa có nhóm: thẻ hướng dẫn đã có nút Tạo nhóm. */
-body.on-teams .cview-head { display: none; }
+/* 0.176.0: the list keeps only its Create button on a computer. Chưa có nhóm: thẻ hướng dẫn đã có nút Tạo nhóm. */
 @media (min-width: 761px) { .tm-list-title { display: none; } .tm-list-bar .tm-new { margin-left: auto; } }
 .tm-list-bar-empty .tm-new { display: none; }
 
@@ -5378,15 +5419,22 @@ button.tm-quote-src:hover, button.tm-quote-src:focus-visible { border-color: var
   .chat-hello img { width: 58px; height: 58px; }
   /* A narrow screen shows the right two thirds of the scene, as the sample does, so the sun and both forests stay in. */
   .chat-hello::after { height: 31%; background-size: 149% 100%, auto 78%, auto; background-position: 65% 100%, right -14% top -6%, 0 0; }
-  /* Keyboard up: the room is for typing. The scene and the star go, the composer sits on the keyboard as it always did. */
-  body.kb-open .chatpage-main:not(.edit-on) > .chatpage-slot:has(> #chatArea:empty) { padding-bottom: 0; justify-content: flex-start; }
+  /* Keyboard up (2026-12-14, owner): the scene stays while the first message is typed and goes only once it is sent.
+     The room left above the keyboard (--vv-h, mobile-chat.js) decides how much of it shows: a strip of hills under the
+     composer that grows with the room, and the star once there is room for it too. On a small phone both shrink to
+     nothing and the composer sits on the keyboard, so typing never loses a line to the picture. */
+  body.kb-open .chatpage-main:not(.edit-on) > .chatpage-slot:has(> #chatArea:empty) { justify-content: flex-start;
+    padding-bottom: clamp(0px, calc(var(--vv-h, 100vh) - 352px), 96px); }
   body.kb-open .chatpage-main:not(.edit-on) > .chatpage-slot:has(> #chatArea:empty) > .chat-hello { margin-top: auto; margin-bottom: auto; }
-  body.kb-open .chat-hello::before, body.kb-open .chat-hello::after, body.kb-open .chat-hello img { display: none; }
+  /* 1.34 times the strip: the birds at the top of the picture then stay under the model row instead of crossing it. */
+  body.kb-open .chat-hello::after { height: clamp(0px, calc((var(--vv-h, 100vh) - 352px) * 1.34), 128px); }
+  body.kb-open .chat-hello img { width: auto; margin-bottom: 0;
+    height: clamp(0px, calc((var(--vv-h, 100vh) - 500px) * 99), 52px); }
 }
 /* A short window (a phone on its side, a small laptop pane): the greeting keeps its two lines, the picture goes. */
 @media (max-height: 560px) {
-  .chatpage-main:not(.edit-on) > .chatpage-slot:has(> #chatArea:empty) { padding-bottom: 0; }
-  .chat-hello::before, .chat-hello::after, .chat-hello img { display: none; }
+  body:not(.kb-open) .chatpage-main:not(.edit-on) > .chatpage-slot:has(> #chatArea:empty) { padding-bottom: 0; }
+  body:not(.kb-open) .chat-hello::before, body:not(.kb-open) .chat-hello::after, body:not(.kb-open) .chat-hello img { display: none; }
 }
 
 /* ===== The same scene behind the other empty starting screens (2026-12-13) =====
@@ -5414,20 +5462,19 @@ button.tm-quote-src:hover, button.tm-quote-src:focus-visible { border-color: var
     var(--scene-sun) right 11% top 82% / auto 26% no-repeat,
     linear-gradient(transparent, var(--scene-glow) 74%) 0 100% / 100% 40% no-repeat,
     var(--scene-stars) 50% 20% / 100% 60% no-repeat; }
-/* Typing on a phone, or a short window: the room is for the work, the picture goes. Same selectors as above (with the
-   body class in front, or later in the file), so these win. */
+/* A short window: the room is for the work, the picture goes. 2026-12-14 (owner): typing on a phone no longer clears
+   it, the picture stays until the first message is sent; a phone's window is short while the keyboard is up, so the
+   short-window rule stands down then. Same selectors as above (later in the file), so these win. */
 @media (max-width: 860px) {
   /* A phone's composer is taller (two rows and the model row), so the hills sit higher and fade sooner. */
   .ws-main:not(.edit-on):not(.onboard-on):has(> .ws-slot > #chatArea:empty),
   .tm-chat:not(.edit-on):has(> .tm-msgs > .tm-empty-chat) {
     background-size: 100% 52%, max(100%, 1100px) 36%, auto 20%, 100% 56%, 100% 52%;
     background-position: 0 100%, 65% 78%, right 8% top 67%, 0 100%, 50% 30%; }
-  body.kb-open .ws-main:not(.edit-on):not(.onboard-on):has(> .ws-slot > #chatArea:empty),
-  body.kb-open .tm-chat:not(.edit-on):has(> .tm-msgs > .tm-empty-chat) { background: none; }
 }
 @media (max-height: 560px) {
-  .ws-main:not(.edit-on):not(.onboard-on):has(> .ws-slot > #chatArea:empty),
-  .tm-chat:not(.edit-on):has(> .tm-msgs > .tm-empty-chat),
+  body:not(.kb-open) .ws-main:not(.edit-on):not(.onboard-on):has(> .ws-slot > #chatArea:empty),
+  body:not(.kb-open) .tm-chat:not(.edit-on):has(> .tm-msgs > .tm-empty-chat),
   .tm-page:has(> .tm-list .tm-guide) > .tm-chat:not(.edit-on),
   .ht-wrap .ht-thread:has(> .ht-thread-empty) { background: none; }
 }

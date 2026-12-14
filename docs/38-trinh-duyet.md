@@ -23,7 +23,7 @@ Trình duyệt chạy trên máy cài Javis. Dashboard chỉ nhận ảnh chụp
 - **Nút ba chấm:** đổi giao diện trang giữa Máy tính và Điện thoại, sao chép chữ đang chọn, mở trang Cookies, xem RAM đang dùng, và Tắt trình duyệt.
 - **Dải tab** ở dưới thanh công cụ, tối đa 6 tab. Trang mở cửa sổ mới (liên kết `target=_blank`, nút đăng nhập bằng Google) thì cửa sổ đó thành một tab mới.
 
-Trang không có tiêu đề trang như các trang khác: thanh bên đã ghi Trình duyệt, nên phần chiều cao đó dành cho trang web.
+Trang không có tiêu đề trang (từ 14/12/2026 không trang nào còn): thanh bên đã ghi Trình duyệt, nên phần chiều cao đó dành cho trang web.
 
 **Trang mở đầu.** Tab trống (lúc mới bật, hay bấm Tab mới) hiện một ô gõ địa chỉ lớn ngay giữa, gõ xong bấm mũi tên hoặc phím Đi trên bàn phím điện thoại. Trên máy tính ô này nhận bàn phím luôn; trên điện thoại chạm vào ô mới bật bàn phím, trừ khi vừa bấm Tab mới. Địa chỉ bị từ chối thì trang mở đầu quay lại, giữ nguyên chữ đã gõ. Mỗi tab giữ chữ riêng của nó, nên tab mới luôn bắt đầu bằng ô trống. Cửa sổ trống do chính trang web mở ra (hoá đơn, bản xem trước khi in) không có trang mở đầu che lên, vì trang có thể đã viết nội dung vào đó.
 
@@ -78,7 +78,7 @@ Thư mục này không bị bộ dọn ảnh tự động của Javis đụng t�
 ## An toàn
 
 - Trang Trình duyệt đòi **đăng nhập dashboard thật**, giống trang Cookies và Terminal. Token API, kể cả token toàn quyền, không mở được, không xem được hình và không lưu được đăng nhập.
-- **AI không điều khiển trình duyệt này.** Đây là trình duyệt của riêng bạn. AI vẫn dùng trình duyệt Playwright riêng của nó (trang Kết nối) và chỉ lấy phiên đăng nhập qua trang Cookies.
+- **AI không điều khiển trình duyệt này.** Đây là trình duyệt của riêng bạn. AI vẫn dùng trình duyệt Playwright riêng của nó (trang Ứng dụng) và chỉ lấy phiên đăng nhập qua trang Cookies.
 - Trang web mở trong đó không gọi được vào chính Javis (cổng của Javis trên máy) hay dịch vụ thông tin của máy chủ đám mây (`169.254.169.254` và tương tự). Các cổng khác trong mạng nội bộ vẫn mở bình thường.
 - Không có tiện ích, không lưu mật khẩu, không đồng bộ tài khoản Google.
 

@@ -2054,6 +2054,16 @@
  {
   "order": 205,
   "type": "APIRoute",
+  "path": "/files/view",
+  "name": "files_view",
+  "methods": [
+   "GET"
+  ],
+  "trong": null
+ },
+ {
+  "order": 206,
+  "type": "APIRoute",
   "path": "/files/write",
   "name": "files_write",
   "methods": [
@@ -2062,7 +2072,7 @@
   "trong": null
  },
  {
-  "order": 206,
+  "order": 207,
   "type": "APIRoute",
   "path": "/files/mkdir",
   "name": "files_mkdir",
@@ -2072,7 +2082,7 @@
   "trong": null
  },
  {
-  "order": 207,
+  "order": 208,
   "type": "APIRoute",
   "path": "/files/delete",
   "name": "files_delete",
@@ -2082,7 +2092,7 @@
   "trong": null
  },
  {
-  "order": 208,
+  "order": 209,
   "type": "APIRoute",
   "path": "/files/rename",
   "name": "files_rename",
@@ -2092,7 +2102,7 @@
   "trong": null
  },
  {
-  "order": 209,
+  "order": 210,
   "type": "APIRoute",
   "path": "/files/upload",
   "name": "files_upload",
@@ -2102,7 +2112,7 @@
   "trong": null
  },
  {
-  "order": 210,
+  "order": 211,
   "type": "APIRoute",
   "path": "/files/download",
   "name": "files_download",
@@ -2112,7 +2122,7 @@
   "trong": null
  },
  {
-  "order": 211,
+  "order": 212,
   "type": "APIRoute",
   "path": "/files/zip",
   "name": "files_zip",
@@ -2122,7 +2132,7 @@
   "trong": null
  },
  {
-  "order": 212,
+  "order": 213,
   "type": "APIRoute",
   "path": "/files/raw",
   "name": "files_raw",
@@ -2132,7 +2142,7 @@
   "trong": null
  },
  {
-  "order": 213,
+  "order": 214,
   "type": "APIRoute",
   "path": "/files/open-local",
   "name": "files_open_local_available",
@@ -2142,7 +2152,7 @@
   "trong": null
  },
  {
-  "order": 214,
+  "order": 215,
   "type": "APIRoute",
   "path": "/files/open-local",
   "name": "files_open_local",
@@ -2152,7 +2162,7 @@
   "trong": null
  },
  {
-  "order": 215,
+  "order": 216,
   "type": "APIRoute",
   "path": "/auth/reset-help",
   "name": "auth_reset_help",
@@ -2162,7 +2172,7 @@
   "trong": null
  },
  {
-  "order": 216,
+  "order": 217,
   "type": "APIRoute",
   "path": "/auth/reset-help/open",
   "name": "auth_reset_help_open",
@@ -2172,7 +2182,7 @@
   "trong": null
  },
  {
-  "order": 217,
+  "order": 218,
   "type": "APIRoute",
   "path": "/share/create",
   "name": "share_create",
@@ -2182,7 +2192,7 @@
   "trong": null
  },
  {
-  "order": 218,
+  "order": 219,
   "type": "APIRoute",
   "path": "/share/revoke",
   "name": "share_revoke",
@@ -2192,7 +2202,7 @@
   "trong": null
  },
  {
-  "order": 219,
+  "order": 220,
   "type": "APIRoute",
   "path": "/share/of",
   "name": "share_of",
@@ -2202,7 +2212,7 @@
   "trong": null
  },
  {
-  "order": 220,
+  "order": 221,
   "type": "APIRoute",
   "path": "/share/list",
   "name": "share_list",
@@ -2212,7 +2222,7 @@
   "trong": null
  },
  {
-  "order": 221,
+  "order": 222,
   "type": "APIRoute",
   "path": "/s/{token}",
   "name": "share_xem",
@@ -2222,7 +2232,7 @@
   "trong": null
  },
  {
-  "order": 222,
+  "order": 223,
   "type": "APIRoute",
   "path": "/s/{token}/raw",
   "name": "share_raw",
@@ -2232,7 +2242,7 @@
   "trong": null
  },
  {
-  "order": 223,
+  "order": 224,
   "type": "APIRoute",
   "path": "/s/{token}/asset",
   "name": "share_asset",
@@ -2242,7 +2252,7 @@
   "trong": null
  },
  {
-  "order": 224,
+  "order": 225,
   "type": "APIRoute",
   "path": "/s/{token}/",
   "name": "share_xem_html",
@@ -2252,7 +2262,7 @@
   "trong": null
  },
  {
-  "order": 225,
+  "order": 226,
   "type": "APIRoute",
   "path": "/s/{token}/{p:path}",
   "name": "share_sibling",
@@ -2262,7 +2272,7 @@
   "trong": null
  },
  {
-  "order": 226,
+  "order": 227,
   "type": "APIRoute",
   "path": "/brains/{brain_name}/{path:path}",
   "name": "brain_file_compat",
@@ -2272,7 +2282,7 @@
   "trong": null
  },
  {
-  "order": 227,
+  "order": 228,
   "type": "APIRoute",
   "path": "/files/mdindex",
   "name": "files_mdindex",
@@ -2282,7 +2292,7 @@
   "trong": null
  },
  {
-  "order": 228,
+  "order": 229,
   "type": "APIRoute",
   "path": "/files/taskadd",
   "name": "files_taskadd",
@@ -2292,7 +2302,7 @@
   "trong": null
  },
  {
-  "order": 229,
+  "order": 230,
   "type": "APIRoute",
   "path": "/files/taskcheck",
   "name": "files_taskcheck",
@@ -2302,7 +2312,7 @@
   "trong": null
  },
  {
-  "order": 230,
+  "order": 231,
   "type": "APIRoute",
   "path": "/workflows",
   "name": "list_workflows",
@@ -2312,7 +2322,7 @@
   "trong": null
  },
  {
-  "order": 231,
+  "order": 232,
   "type": "APIRoute",
   "path": "/workflows",
   "name": "save_workflow",
@@ -2322,7 +2332,7 @@
   "trong": null
  },
  {
-  "order": 232,
+  "order": 233,
   "type": "APIRoute",
   "path": "/workflows/toggle",
   "name": "toggle_workflow",
@@ -2332,7 +2342,7 @@
   "trong": null
  },
  {
-  "order": 233,
+  "order": 234,
   "type": "APIRoute",
   "path": "/capability/meta",
   "name": "capability_meta",
@@ -2342,7 +2352,7 @@
   "trong": null
  },
  {
-  "order": 234,
+  "order": 235,
   "type": "APIRoute",
   "path": "/agents/tags/rename",
   "name": "agent_tag_rename",
@@ -2352,7 +2362,7 @@
   "trong": null
  },
  {
-  "order": 235,
+  "order": 236,
   "type": "APIRoute",
   "path": "/agents/tags/delete",
   "name": "agent_tag_delete",
@@ -2362,7 +2372,7 @@
   "trong": null
  },
  {
-  "order": 236,
+  "order": 237,
   "type": "APIRoute",
   "path": "/workflows/delete",
   "name": "delete_workflow",
@@ -2372,7 +2382,7 @@
   "trong": null
  },
  {
-  "order": 237,
+  "order": 238,
   "type": "APIRoute",
   "path": "/export",
   "name": "export_capability",
@@ -2382,7 +2392,7 @@
   "trong": null
  },
  {
-  "order": 238,
+  "order": 239,
   "type": "APIRoute",
   "path": "/import",
   "name": "import_capability",
@@ -2392,7 +2402,7 @@
   "trong": null
  },
  {
-  "order": 239,
+  "order": 240,
   "type": "APIRoute",
   "path": "/usage",
   "name": "usage_stats",
@@ -2402,7 +2412,7 @@
   "trong": null
  },
  {
-  "order": 240,
+  "order": 241,
   "type": "APIRoute",
   "path": "/usage/summary",
   "name": "usage_summary",
@@ -2412,7 +2422,7 @@
   "trong": null
  },
  {
-  "order": 241,
+  "order": 242,
   "type": "APIRoute",
   "path": "/usage/insights",
   "name": "usage_insights",
@@ -2422,7 +2432,7 @@
   "trong": null
  },
  {
-  "order": 242,
+  "order": 243,
   "type": "APIRoute",
   "path": "/usage/refresh",
   "name": "usage_refresh",
@@ -2432,7 +2442,7 @@
   "trong": null
  },
  {
-  "order": 243,
+  "order": 244,
   "type": "APIRoute",
   "path": "/usage/tong-quan",
   "name": "usage_tong_quan",
@@ -2442,7 +2452,7 @@
   "trong": null
  },
  {
-  "order": 244,
+  "order": 245,
   "type": "APIRoute",
   "path": "/usage/ngan-sach",
   "name": "usage_ngan_sach",
@@ -2452,7 +2462,7 @@
   "trong": null
  },
  {
-  "order": 245,
+  "order": 246,
   "type": "APIRoute",
   "path": "/usage/bao-cao",
   "name": "usage_bao_cao",
@@ -2462,7 +2472,7 @@
   "trong": null
  },
  {
-  "order": 246,
+  "order": 247,
   "type": "APIRoute",
   "path": "/workflows/resume",
   "name": "resume_workflow",
@@ -2472,7 +2482,7 @@
   "trong": null
  },
  {
-  "order": 247,
+  "order": 248,
   "type": "APIRoute",
   "path": "/workflows/runs",
   "name": "workflow_runs_list",
@@ -2482,7 +2492,7 @@
   "trong": null
  },
  {
-  "order": 248,
+  "order": 249,
   "type": "APIRoute",
   "path": "/workflows/runs/{run_id}",
   "name": "workflow_runs_get",
@@ -2492,7 +2502,7 @@
   "trong": null
  },
  {
-  "order": 249,
+  "order": 250,
   "type": "APIRoute",
   "path": "/workflows/run",
   "name": "run_workflow",
@@ -2502,7 +2512,7 @@
   "trong": null
  },
  {
-  "order": 250,
+  "order": 251,
   "type": "APIRoute",
   "path": "/studio/seed",
   "name": "studio_seed",
@@ -2512,7 +2522,7 @@
   "trong": null
  },
  {
-  "order": 251,
+  "order": 252,
   "type": "_IncludedRouter",
   "path": null,
   "name": null,
@@ -2520,137 +2530,137 @@
   "trong": null
  },
  {
-  "order": 252,
+  "order": 253,
   "type": "APIRoute",
   "path": "/loops",
   "name": "loops_list",
   "methods": [
    "GET"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 253,
+  "order": 254,
   "type": "APIRoute",
   "path": "/loops",
   "name": "loops_save",
   "methods": [
    "POST"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 254,
+  "order": 255,
   "type": "APIRoute",
   "path": "/loops/toggle",
   "name": "loops_toggle",
   "methods": [
    "POST"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 255,
+  "order": 256,
   "type": "APIRoute",
   "path": "/loops/delete",
   "name": "loops_delete",
   "methods": [
    "POST"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 256,
+  "order": 257,
   "type": "APIRoute",
   "path": "/loops/move",
   "name": "loops_move",
   "methods": [
    "POST"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 257,
+  "order": 258,
   "type": "APIRoute",
   "path": "/loops/run-now",
   "name": "loops_run_now",
   "methods": [
    "POST"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 258,
+  "order": 259,
   "type": "APIRoute",
   "path": "/loops/log",
   "name": "loops_log",
   "methods": [
    "GET"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 259,
+  "order": 260,
   "type": "APIRoute",
   "path": "/loops/stop",
   "name": "loops_stop",
   "methods": [
    "POST"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 260,
+  "order": 261,
   "type": "APIRoute",
   "path": "/loop/config",
   "name": "loop_config_get",
   "methods": [
    "GET"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 261,
+  "order": 262,
   "type": "APIRoute",
   "path": "/loop/config",
   "name": "loop_config_set",
   "methods": [
    "POST"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 262,
+  "order": 263,
   "type": "APIRoute",
   "path": "/loop/run-now",
   "name": "loop_run_now",
   "methods": [
    "POST"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 263,
+  "order": 264,
   "type": "APIRoute",
   "path": "/loop/stop",
   "name": "loop_stop",
   "methods": [
    "POST"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 264,
+  "order": 265,
   "type": "APIRoute",
   "path": "/loop/log",
   "name": "loop_log",
   "methods": [
    "GET"
   ],
-  "trong": 251
+  "trong": 252
  },
  {
-  "order": 265,
+  "order": 266,
   "type": "_IncludedRouter",
   "path": null,
   "name": null,
@@ -2658,107 +2668,107 @@
   "trong": null
  },
  {
-  "order": 266,
+  "order": 267,
   "type": "APIRoute",
   "path": "/learn/config",
   "name": "learn_config_get",
   "methods": [
    "GET"
   ],
-  "trong": 265
+  "trong": 266
  },
  {
-  "order": 267,
+  "order": 268,
   "type": "APIRoute",
   "path": "/learn/config",
   "name": "learn_config_set",
   "methods": [
    "POST"
   ],
-  "trong": 265
+  "trong": 266
  },
  {
-  "order": 268,
+  "order": 269,
   "type": "APIRoute",
   "path": "/learn/enable",
   "name": "learn_enable",
   "methods": [
    "POST"
   ],
-  "trong": 265
+  "trong": 266
  },
  {
-  "order": 269,
+  "order": 270,
   "type": "APIRoute",
   "path": "/learn/run-now",
   "name": "learn_run_now",
   "methods": [
    "POST"
   ],
-  "trong": 265
+  "trong": 266
  },
  {
-  "order": 270,
+  "order": 271,
   "type": "APIRoute",
   "path": "/learn/curator-now",
   "name": "learn_curator_now",
   "methods": [
    "POST"
   ],
-  "trong": 265
+  "trong": 266
  },
  {
-  "order": 271,
+  "order": 272,
   "type": "APIRoute",
   "path": "/learn/stop",
   "name": "learn_stop",
   "methods": [
    "POST"
   ],
-  "trong": 265
+  "trong": 266
  },
  {
-  "order": 272,
+  "order": 273,
   "type": "APIRoute",
   "path": "/learn/review",
   "name": "learn_review",
   "methods": [
    "GET"
   ],
-  "trong": 265
+  "trong": 266
  },
  {
-  "order": 273,
+  "order": 274,
   "type": "APIRoute",
   "path": "/learn/undo",
   "name": "learn_undo",
   "methods": [
    "POST"
   ],
-  "trong": 265
+  "trong": 266
  },
  {
-  "order": 274,
+  "order": 275,
   "type": "APIRoute",
   "path": "/learn/log",
   "name": "learn_log",
   "methods": [
    "GET"
   ],
-  "trong": 265
+  "trong": 266
  },
  {
-  "order": 275,
+  "order": 276,
   "type": "APIRoute",
   "path": "/learn/metrics",
   "name": "learn_metrics",
   "methods": [
    "GET"
   ],
-  "trong": 265
+  "trong": 266
  },
  {
-  "order": 276,
+  "order": 277,
   "type": "_IncludedRouter",
   "path": null,
   "name": null,
@@ -2766,34 +2776,24 @@
   "trong": null
  },
  {
-  "order": 277,
+  "order": 278,
   "type": "APIRoute",
   "path": "/kanban/task/answer",
   "name": "kanban_answer",
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
-  "order": 278,
+  "order": 279,
   "type": "APIRoute",
   "path": "/kanban",
   "name": "kanban_get",
   "methods": [
    "GET"
   ],
-  "trong": 276
- },
- {
-  "order": 279,
-  "type": "APIRoute",
-  "path": "/kanban/waiting",
-  "name": "kanban_waiting",
-  "methods": [
-   "GET"
-  ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 280,
@@ -2803,7 +2803,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 281,
@@ -2813,7 +2813,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 282,
@@ -2823,7 +2823,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 283,
@@ -2833,7 +2833,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 284,
@@ -2843,7 +2843,7 @@
   "methods": [
    "GET"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 285,
@@ -2853,7 +2853,7 @@
   "methods": [
    "GET"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 286,
@@ -2863,7 +2863,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 287,
@@ -2873,7 +2873,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 288,
@@ -2883,7 +2883,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 289,
@@ -2893,7 +2893,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 290,
@@ -2903,7 +2903,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 291,
@@ -2913,7 +2913,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 292,
@@ -2923,7 +2923,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 293,
@@ -2933,7 +2933,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 294,
@@ -2943,7 +2943,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 295,
@@ -2953,7 +2953,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 296,
@@ -2963,7 +2963,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 297,
@@ -2973,7 +2973,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 298,
@@ -2983,7 +2983,7 @@
   "methods": [
    "POST"
   ],
-  "trong": 276
+  "trong": 277
  },
  {
   "order": 299,

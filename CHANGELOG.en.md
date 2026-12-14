@@ -8,6 +8,68 @@ English entries start at 0.66.0. Every earlier release is described in the Vietn
 
 Format: each release is a `## [x.y.z] - date` block, with changes grouped under `### Added / Fixed / Improved / Security`.
 
+## [0.724.4] - 2026-12-14
+### Fixed
+- **No more "Can not find script file ... javis-watchdog.vbs" box every minute on Windows.** Uninstalling Javis now also removes its watchdog task in Task Scheduler. An old task, or one pointing at a folder Javis no longer runs from, is registered again when Javis starts, and if the runner script goes missing (folder deleted, antivirus quarantine) Windows skips it quietly instead of showing an error box.
+
+## [0.724.3] - 2026-12-14
+### Improved
+- **The History column opens fast however large the chat store is.** Opening it used to walk every conversation (bot customer chats included), so it slowed down the longer Javis was in use. It now reads only the rows on screen: with 100,000 chats, one assistant's History went from about 255 ms to under 10 ms.
+- **Switching between assistants no longer shows "Loading".** A list you already viewed is kept and shown at once, then refreshed in the background.
+- **The Partners page opens faster.** The assistant list, the unread dots and each assistant's job counts all used to walk the whole chat store every time the page opened. With 100,000 chats, each request went from 100-330 ms to about 6-13 ms.
+- **The bot inbox (Chatbot page) opens fast however many customers you have.** Opening it used to count every conversation three times and sort all of them to show 40 rows. The numbers are now kept ready and the list is read in order: with 100,000 customer conversations, the first load went from about 420 ms to about 90 ms, the next page takes about 13 ms, and the bot account list went from 80 ms to 8 ms.
+- **Unread dots and sidebar counts are fast too.** Unread counts, per-project chat counts and the Archive entry no longer depend on the total number of chats.
+- **The first start after updating can take a few seconds longer** on a very large store, because the index is built once. Later starts are normal.
+
+## [0.724.2] - 2026-12-14
+### Fixed
+- **The Files page shows file names again on a phone.** The four buttons on each row (View, Rename, Download, Delete) took the whole width, so the name had no room left and you saw only sizes and buttons. A row is now the file name (a long one wraps to two lines at most), the size in small text under it, and a **⋯** button at the end that opens a menu of the actions.
+### Improved
+- **The Files page toolbar is one line on a phone.** Its seven buttons used to wrap over three lines and push the list half way down the screen. Now there is Up, the path, a **+** button (Folder, File, Upload) and a **⋯** button (go to Brain, download the folder, refresh). The list starts almost twice as high. Nothing changes on a computer.
+
+## [0.724.1] - 2026-12-14
+### Improved
+- **The heading row at the top of every page is gone.** Files, Settings, Models, Apps, Skills and the other pages no longer start with a row holding an icon, the page's name and a one-line description: a page opens straight on its content. On a phone that row took about a seventh of the screen. The page's name is still in the menu.
+
+## [0.724.0] - 2026-12-14
+### Added
+- **Excel files open inside Javis.** An .xlsx or .xlsm file is shown as a grid: the column letters, the row numbers and a frozen header row stay in view while you scroll, the sheets are a row of buttons at the bottom, and a tap on a cell shows all of its content. Numbers, percentages, money and dates follow the file's formats. Before, there was only a download button.
+- **Word files open inside Javis.** A .docx file shows its headings, paragraphs, bold and italic, lists and tables, with the text wrapping to the width of the screen.
+- **A Reading view for PDFs.** It holds only the text of each page, easy to read on a narrow screen. A phone on Android cannot show a PDF inside a page, so it opens Reading instead of a blank frame; a computer and an iPhone still open the original, with an Original / Reading switch.
+- All three are view only, and open from the Files page as well as from a file link in the chat. For an old format (.xls, .doc) or a file with a password, Javis says why and offers the download.
+### Improved
+- The viewer is fetched only when such a file is opened, so the app starts as fast as before.
+
+## [0.723.6] - 2026-12-14
+### Improved
+- **The menu keeps one group open at a time.** Opening a group folds the others, so the menu no longer grows past the window. Tap the open group again to fold it too. Javis remembers the group you opened last, and opening a page by voice or by a link unfolds the group that holds it.
+- **The scene behind a new chat no longer disappears when you start typing on a phone.** The keyboard used to hide the scene and the star. Now the scene goes only once the first message is sent. The strip of hills and the star size themselves to the room above the keyboard; on a small phone with no room they give all of it to typing.
+- **The waiting screen shown while Javis opens wears the same scene** (hills, sun or moon, stars in the dark theme) instead of a blank page. No file is added: it reuses the pictures the new-chat screen already uses.
+
+## [0.723.5] - 2026-12-14
+### Improved
+- **The Connections group no longer holds an item with the same name as the group.** The item inside it is now called **Apps** and wears a four-squares icon. The Integrations item is now called **Webhook & API**, so its name says what is inside. Only the names and the icon changed: the pages, their links and every connection you made stay as they are.
+- **Javis points to the new names.** Notices, hints and the guides that used to say "the Connections page" or "the Integrations page" now say "the Apps page" and "the Webhook & API page", so nothing sends you to a name that is no longer on the menu. Saying "open apps" lands on the right page, and the old names still work.
+- **The menu on a computer is slightly wider** (160 to 176px) so the label "Webhook & API" shows in full.
+
+## [0.723.4] - 2026-12-14
+### Improved
+- **The left menu is as plain as it started.** The number next to Tasks (added in 0.721.0) is gone: the Tasks entry carries no mark at all. Chat, Partners and Teams still show a red dot when something there is unread, as before.
+- Each refresh of the menu costs the server one count fewer.
+
+## [0.723.3] - 2026-12-14
+### Improved
+- **The app opens with less code.** The code of the Settings page (the General, Voice, Mascot, Usage and Updates tabs) used to be downloaded and read every time the app opened, although most visits never go there. It now sits in its own file, loaded when you open Settings, or in the background once the app is up. The code read at start-up is 83 KB smaller (3182 KB down to 3099 KB); the largest file of the interface is 11% lighter after compression.
+- The Settings page and its tabs look and work as before. Opening Settings right after the app starts, on a slow connection, may show "Loading..." for a moment.
+
+## [0.723.2] - 2026-12-14
+### Fixed
+- In the English interface, the "Neural network" item of the left menu was too long and was cut off as "Neural netw...". Its English name is now "Neurons", as short as the Vietnamese one, and it shows in full.
+
+## [0.723.1] - 2026-12-13
+### Improved
+- **The Windows and macOS install guides now use the download file only.** The lines to paste into PowerShell or Terminal are gone from the quick start and README, since people installing on a personal computer rarely use a command line. The "blocked" part explains that a warning screen the first time is normal and shows the few clicks that get past it.
+
 ## [0.723.0] - 2026-12-13
 ### Added
 - Settings, the Updates tab, has a **Show system health** button: it scans the background failures of the last 24 hours (grouped by cause) and lists the interface errors that users' browsers sent back, with a button to clear the list. Both used to live on the old Work page, and nothing could open them since the Tasks page replaced it. Open incidents are still listed and closed on the Tasks page.

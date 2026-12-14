@@ -3,7 +3,7 @@
        node tests/js/test_startup_bundle_single_page.js
 
    Measured 2026-11-23: the dashboard loaded 3,572 KB of JS before its first paint, and 364 KB of that was the Studio
-   editors, the partners page and the Messenger card of the Connections page, none of which the chat screen runs. They
+   editors, the partners page and the Messenger card of the Apps page, none of which the chat screen runs. They
    now sit in the lazy groups that their pages already waited for (nap-cham.js). What this pins:
 
      - those files are in a lazy group and are no longer <script> tags;
@@ -34,6 +34,10 @@ const MOVED = {
   logins: ["login-vault.js"], terminal: ["code-term.js"], learn: ["backup-link.js"],
   // 2026-12-13: the health scan and interface errors, opened from Settings > Updates.
   health: ["health-panel.js"],
+  // 2026-12-13: the Settings, Mascot, Usage and Updates pages, split out of console.js.
+  settings: ["console-settings.js"],
+  // 2026-12-14: the Excel, Word and PDF viewer, fetched when such a file opens.
+  docview: ["doc-view.css", "doc-view.js"],
 };
 Object.keys(MOVED).forEach(group => MOVED[group].forEach(f => {
   check(f + " loads with the group \"" + group + "\"", files(group).includes(f), files(group));
@@ -55,7 +59,7 @@ const map = (con.match(/const NHOM_TRANG = \{([\s\S]*?)\};/) || [])[1] || "";
 check("the Skills page waits for studio.js", /skills: \["congviec"\]/.test(map), map);
 check("the partners page and the Teams page still wait for the same group",
   /workspace: \["congviec"\]/.test(map) && /teams: \["congviec", "teams"\]/.test(map), map);
-check("the Connections page waits for the Messenger card", /mcp: \["packs"\]/.test(map), map);
+check("the Apps page waits for the Messenger card", /mcp: \["packs"\]/.test(map), map);
 check("the Cookies, Terminal and Self-learning pages wait for their own file",
   /logins: \["logins"\]/.test(map) && /terminal: \["terminal"\]/.test(map) && /learn: \["learn"\]/.test(map), map);
 check("the parser of a pasted MCP config runs before the page that uses it is drawn",
@@ -115,10 +119,16 @@ check("the partners group is first in the background load", /UU_TIEN = \["congvi
 //    3264 (2026-12-13, +0.8 KB): the number next to Tasks on the rail (owner: jobs that wait for the owner). The rail
 //    is on every screen, so its count is fetched and drawn by start-up code (rail-unread.js and the nav store).
 //    3200 (2026-12-13, -64 KB): login-vault.js, code-term.js, backup-link.js and mcp-form-parse.js went to lazy groups
-//    (the Cookies, Terminal, Self-learning and Connections pages). The ceiling follows the code down.
+//    (the Cookies, Terminal, Self-learning and Apps pages). The ceiling follows the code down.
 //    3184 (2026-12-13, -16 KB): health-panel.js went to the lazy group "health" (nothing had mounted it since the
 //    Tasks page replaced the Work page; Settings > Updates opens it now) and web-watch.js, also unmounted, was removed.
-const CEILING = 3184 * 1024;
+//    3101 (2026-12-13, -83 KB): the Settings, Mascot, Usage and Updates pages left console.js for console-settings.js
+//    (lazy group "settings"). console.js keeps the router and a small kit of shared helpers for page files.
+//    3100 (2026-12-14, -0.8 KB): the number next to Tasks left the rail (owner: the dot is enough, Tasks needs no mark).
+//    3102 (2026-12-14, +2.0 KB): the History column keeps the list of each history it showed (sessions-ui.js), so going
+//    back to an assistant paints its chats at once, and drops an answer that lands after the owner moved on. The column
+//    is on the Chat page, the first screen, so this is start-up code by nature.
+const CEILING = 3102 * 1024;
 const size = eager.reduce((sum, f) => sum + fs.statSync(path.join(ROOT, "dashboard", f)).size, 0);
 check("start-up JS stays under " + Math.round(CEILING / 1024) + " KB (3,572 KB before 2026-11-23, 3,208 KB after)", size <= CEILING,
   Math.round(size / 1024) + " KB in " + eager.length + " files");

@@ -799,8 +799,6 @@
                       @click="$store.nav.go(it.id)" :title="($store.nav.i18nTick, it.label)" :data-page="it.id">
                 <span class="rail-ico" x-html="it.icon"></span>
                 <span class="rail-lbl" x-text="($store.nav.i18nTick, it.label)"></span>
-                <span class="rail-count" x-show="$store.nav.counts[it.id]" x-text="$store.nav.countText(it.id)" role="img"
-                      :aria-label="$store.nav.countLabel(it.id)" :title="$store.nav.countLabel(it.id)"></span>
                 <span class="rail-dot" x-show="$store.nav.unread[it.id]" role="img"
                       :aria-label="($store.nav.i18nTick, t('nav.unread'))" :title="($store.nav.i18nTick, t('nav.unread'))"></span>
               </button>
@@ -830,14 +828,8 @@
   </nav>
 
   <section class="cview" id="cview" x-data x-cloak x-show="$store.nav.active !== 'home'" x-transition.opacity.duration.200ms>
-    <div class="cview-head">
-      <div>
-        <!-- meta.icon là TÊN icon Lucide (VIEW_ICON trong console.js) nên phải render
-             qua ic() bằng x-html; x-text sẽ in nguyên tên ("brain", "bot"...) ra màn hình. -->
-        <div class="cview-title"><span class="ico" x-html="ic($store.nav.meta.icon || 'sparkles')"></span> <span x-text="$store.nav.meta.label"></span></div>
-        <div class="cview-sub" x-text="$store.nav.meta.sub"></div>
-      </div>
-    </div>
+    <!-- 2026-12-14 (owner): no page heading. The title and its one-line description took a row on every page and said
+         nothing the menu had not already said; a page opens straight on its content. -->
     <div class="cview-body" id="cviewBody"></div>
   </section>
 
@@ -1155,7 +1147,7 @@
  ],
  "editor": [
   "/static/editor-bar.js?v=2",
-  "/static/file-editor.js?v=18"
+  "/static/file-editor.js?v=19"
  ],
  "statusline": [
   "/static/status-line.js?v=2"
@@ -1236,6 +1228,13 @@
  ],
  "health": [
   "/static/health-panel.js?v=1"
+ ],
+ "docview": [
+  "/static/doc-view.css?v=1",
+  "/static/doc-view.js?v=1"
+ ],
+ "settings": [
+  "/static/console-settings.js?v=1"
  ]
 }</script>
   <script src="/static/nap-cham.js?v=1"></script>
@@ -1403,12 +1402,12 @@
   <script src="/static/coding.js?v=13"></script>
   <!-- Console layer: console.js đăng ký store TRƯỚC khi Alpine khởi động (defer) -->
   <!-- mcp-form-parse.js (reads a pasted MCP config for the "add your own MCP" form) loads with the lazy group "packs"
-       (2026-12-13): only the Connections page opens that form. -->
+       (2026-12-13): only the Apps page opens that form. -->
   <!-- Webhooks section of the Work page (0.198.0): load BEFORE console.js, which mounts window.JavisWebhooks. -->
   <!-- health-panel.js (the health scan and the interface errors) loads with the lazy group "health" (2026-12-13):
        Settings > Updates mounts it when the owner opens it. -->
   <!-- login-vault.js (the Cookies page) loads with the lazy group "logins" (2026-12-13). -->
-  <!-- messenger-connect.js loads with the lazy group "packs" (2026-11-23): only the Connections page draws it. -->
+  <!-- messenger-connect.js loads with the lazy group "packs" (2026-11-23): only the Apps page draws it. -->
   <script src="/static/voice-catalog.js?v=1"></script>
   <script src="/static/console.js?v=220"></script>
   <script src="/static/mobile-chat.js?v=17"></script>

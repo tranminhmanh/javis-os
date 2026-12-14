@@ -23,7 +23,9 @@ const pet = read("dashboard/pet.js");
 const app = read("dashboard/app.js");
 const html = read("dashboard/index.html");
 const css = read("dashboard/style.css");
-const console_js = read("dashboard/console.js");
+// 2026-12-13: the Settings, Mascot, Usage and Updates pages moved from console.js to console-settings.js (lazy group
+// "settings"); what this test pins about them is read from both files together.
+const console_js = read("dashboard/console.js") + "\n" + read("dashboard/console-settings.js");
 const uiActions = read("dashboard/ui-actions.js");
 const uiTargets = read("server/ui_targets.py");
 const branding = read("dashboard/branding.js");
@@ -146,7 +148,7 @@ check("console.js: pet trong RAIL_ITEMS",
 // Navigation to the mascot tab is exercised in test_settings_tabs.js.
 check("console.js: pet có trong VIEW_META",
   trongDanhSach(console_js, "const VIEW_META", "pet"));
-check("console.js: renderPage định tuyến pet", /if \(id === "pet"\) return renderPetPage\(el\);/.test(console_js));
+check("console.js: renderPage định tuyến pet", /if \(id === "pet"\) return CS\.renderPetPage\(el\);/.test(console_js));   // 2026-12-13: through console-settings.js
 check("ui-actions.js: pet trong PAGES", trongDanhSach(uiActions, "PAGES", "pet"));
 check("ui_targets.py: pet trong PAGES", trongDanhSach(uiTargets, "PAGES", "pet"));
 check("ui_targets.py: bí danh 'linh vat' trỏ về pet", /"linh vat": "pet"/.test(uiTargets));
@@ -161,9 +163,10 @@ check("console.js: Chat đứng riêng ở đầu thanh bên, Bộ não còn hom
   /const RAIL_TOP = \["chat"\];/.test(console_js) && /ids: \["home", "files", "learn", "share"\]/.test(console_js));
 check("i18n: không còn khoá nhóm tro_ly", vi["nav.group.tro_ly"] === undefined && en["nav.group.tro_ly"] === undefined);
 // 2026-11-05 (owner): "thay chữ đồ thị và biểu tượng đồ thị thành neural network (Mạng nơ-ron)".
-// 2026-12-13 (owner): the Vietnamese name is shortened to "Nơ-ron"; English keeps "Neural network".
-check("i18n: trang home tên là Nơ-ron / Neural network",
-  vi["page.home.label"] === "Nơ-ron" && en["page.home.label"] === "Neural network");
+// 2026-12-13 (owner): the Vietnamese name is shortened to "Nơ-ron". Later the same day the English one became
+// "Neurons": "Neural network" did not fit the rail and was cut off with an ellipsis.
+check("i18n: trang home tên là Nơ-ron / Neurons",
+  vi["page.home.label"] === "Nơ-ron" && en["page.home.label"] === "Neurons");
 check("console.js: Tự học có icon riêng (brain-cog), không trùng bộ não của nhóm", /learn: "brain-cog",/.test(console_js));
 check("console.js: icon trang home là neural-net riêng của Javis", /home: "neural-net",/.test(console_js) && /"neural-net":/.test(read("dashboard/icons.js")));
 
@@ -277,7 +280,8 @@ check("ws.onclose gọi baoDutMang", /ws\.onclose = \(e?\) => \{[\s\S]{0,320}bao
     && !/settings-two-col" id="petPageBody"/.test(console_js));
   check("css: một cột ở mọi khổ màn", /\.pet-page-body \{ display: flex; flex-direction: column;/.test(railCss));
   // Thứ tự đọc: thẻ HÌNH DÁNG phải đứng TRƯỚC thẻ có nút Lưu.
-  const than = console_js.slice(console_js.indexOf("const ve = () => {", console_js.indexOf("function renderPetCard")));
+  // 2026-12-13: the drawing function was named `ve` in console.js; it took an English name in console-settings.js.
+  const than = console_js.slice(console_js.indexOf("const draw = () => {", console_js.indexOf("function renderPetCard")));
   check("hình dáng lên trước, khối nút Lưu xuống cuối",
     than.indexOf("editorHtml") > 0
     && than.indexOf("editorHtml") < than.indexOf("setPetSave"));

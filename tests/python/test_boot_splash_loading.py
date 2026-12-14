@@ -114,8 +114,10 @@ def test_splash_goes_soon_after_the_data_and_never_waits_long_for_a_slow_list():
 
 def test_waiting_screens_share_the_loading_look():
     con = _read("console.js")
-    assert 'ic("loader", { cls: "ic-xl ic-spin" })}</div><div>${esc(t("common.loading"))}' not in con
-    assert con.count('<div class="pg-loading pg-page">') >= 9
+    # 2026-12-13: the Settings, Usage and Updates pages moved to console-settings.js and took their waiting screens along.
+    both = con + "\n" + _read("console-settings.js")
+    assert 'ic("loader", { cls: "ic-xl ic-spin" })}</div><div>${esc(t("common.loading"))}' not in both
+    assert both.count('<div class="pg-loading pg-page">') >= 9
     lazy = con.split("const nhomCan = NHOM_TRANG[id];", 1)[1].split("await window.JavisNapCham.cho(nhomCan);", 1)[0]
     assert "placeholder(" not in lazy and "pg-loading pg-page" in lazy          # not "<page> - in development"
     # A container that keeps living after its data arrives holds the loading line INSIDE it, so no spinner stays.
@@ -196,6 +198,24 @@ def test_brain_picker_counts_nodes_and_links_only_when_opened(tmp_path, monkeypa
         assert node in d["bpick.notes"] and node in d["bpick.graph"] and node in d["app.graph_stats"]
         assert link in d["bpick.graph"] and link in d["app.graph_stats"]
         assert "liên kết" not in d["bpick.graph"] + d["app.graph_stats"]
+
+
+def test_waiting_screen_wears_the_new_chat_scene():
+    """2026-12-14 (owner): the waiting screen shows the same scene as a new chat instead of a blank page.
+
+    Plain background layers of pictures the chat greeting already uses, so no element, script or new file. Every
+    picture has a fallback: a variable that is missing would otherwise drop the whole background, page colour included.
+    """
+    css = _read("console.css")
+    rule = css.split(".boot-splash {", 1)[1].split("}", 1)[0]
+    bg = rule.split("background:", 1)[1].split(";", 1)[0]
+    for name in ("--scene-hills, none", "--scene-sun, none", "--scene-stars, none", "--scene-glow, transparent"):
+        assert "var(%s)" % name in bg, name
+    assert bg.rstrip().endswith("var(--bg, #f7f5f2)")          # the page colour is the last layer, under the pictures
+    assert "url(" not in bg                                    # no second copy of a picture: the variables carry them
+    html = _read("index.html")
+    splash = html.split('<div id="bootSplash"', 1)[1].split("</div>\n  <div class=\"hud\">", 1)[0]
+    assert splash.count("<img") == 1                           # still one logo, nothing added to the markup
 
 
 if __name__ == "__main__":
