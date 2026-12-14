@@ -1169,6 +1169,7 @@
  ],
  "packs": [
   "/static/mcp-form-parse.js?v=1",
+  "/static/connect-accounts.js?v=1",
   "/static/messenger-connect.js?v=4",
   "/static/api-map-menu.js?v=1",
   "/static/gate-brain.js?v=1",
@@ -1232,6 +1233,9 @@
  "docview": [
   "/static/doc-view.css?v=1",
   "/static/doc-view.js?v=1"
+ ],
+ "folderdl": [
+  "/static/folder-download.js?v=1"
  ],
  "settings": [
   "/static/console-settings.js?v=1"
@@ -1328,7 +1332,7 @@
   <script src="/static/chat-nho.js?v=1"></script>
   <script src="/static/chat-doi.js?v=1"></script>
   <script src="/static/chat-card.js?v=2"></script>
-  <script src="/static/chat-resonance.js?v=3"></script>
+  <script src="/static/chat-resonance.js?v=4"></script>
   <script src="/static/resonance-agent.js?v=5"></script>
   <!-- Voice V1: khối ngữ cảnh giao diện + bộ nhận lệnh ui_action, nạp TRƯỚC app.js. -->
   <!-- Kéo đổi bề rộng cột ở trang đồ thị và trang Trò chuyện (0.148.0): nạp TRƯỚC app.js và console.js. -->
@@ -1401,6 +1405,8 @@
        workspace.js để renderCoding uỷ quyền được. -->
   <script src="/static/coding.js?v=13"></script>
   <!-- Console layer: console.js đăng ký store TRƯỚC khi Alpine khởi động (defer) -->
+  <!-- connect-accounts.js (the account rows of the Apps page) loads with the lazy group "packs"
+       (2026-12-14): only that page draws them. -->
   <!-- mcp-form-parse.js (reads a pasted MCP config for the "add your own MCP" form) loads with the lazy group "packs"
        (2026-12-13): only the Apps page opens that form. -->
   <!-- Webhooks section of the Work page (0.198.0): load BEFORE console.js, which mounts window.JavisWebhooks. -->

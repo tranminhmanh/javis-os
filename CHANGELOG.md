@@ -6,6 +6,51 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 
 Định dạng: mỗi phiên bản là một khối `## [x.y.z] - ngày`, bên dưới nhóm thay đổi theo `### Thêm mới / Sửa lỗi / Cải thiện / Bảo mật`.
 
+## [0.727.0] - 2026-12-14
+### Cải thiện
+- **Trang Ứng dụng gọn hơn khi nối nhiều tài khoản.** Mỗi dịch vụ giờ là một danh sách dòng: chấm trạng thái, tên, quyền và nút "...". Thẻ hiện 5 tài khoản đầu, bấm "Xem tất cả" để mở hết.
+- **Tài khoản cần xử lý luôn nằm trên cùng.** Tài khoản hết phiên đăng nhập có link "Kết nối lại" ngay trên dòng, không phải dò tìm.
+- **Thấy rõ quyền của từng tài khoản.** Toàn quyền màu đỏ, Ghi nháp màu cam, Chỉ đọc màu xanh.
+### Thêm mới
+- **Chọn nhiều tài khoản để làm một lần.** Từ hai tài khoản trở lên, mỗi dòng có ô tích: tích xong thì đổi quyền, tạm dừng hoặc xoá cả loạt. Trước khi xoá, Javis nói rõ những gì sẽ mất.
+
+## [0.726.3] - 2026-12-14
+### Sửa lỗi
+- **Nút A.I. trả lời không còn báo lỗi ngay khi ChatGPT quá tải.** Câu "Our servers are currently overloaded" giờ được tự thử lại vài lần trước khi báo lỗi, cả ở bot tự trả lời khách.
+- **Bot bật "Model hết lượt hoặc quá tải" thì chuyển sang model kế tiếp** khi ChatGPT vẫn quá tải sau các lần thử, thay vì dừng hẳn.
+### Cải thiện
+- **A.I. trả lời soạn nhanh hơn.** Phần đoán cách xưng hô theo ảnh đại diện, tài liệu, ảnh khách gửi và plugin giờ chạy cùng lúc, khách mới không còn phải chờ thêm tới 12 giây trước khi bot bắt đầu viết.
+
+## [0.726.2] - 2026-12-14
+### Cải thiện
+- **Tải cả thư mục: có thanh phần trăm thật trong lúc nén.** Dòng báo "Đang nén..." ở cuối màn hình giờ có thêm thanh tiến độ và số phần trăm ngay bên dưới. Con số này là số thật: Javis đếm dung lượng đã nén xong rồi so với tổng dung lượng thư mục, nên một file rất lớn thanh vẫn nhích đều chứ không đứng yên. Khi nén xong, dòng báo tự tắt và file bắt đầu tải về như trước.
+
+## [0.726.1] - 2026-12-14
+### Cải thiện
+- **Hòm thư bot khi đang lọc nhanh hơn.** Lọc theo bot, theo tài khoản, chưa đọc, cần trả lời hay tìm kiếm trước đây phải đọc hòm thư hai đến ba lượt cho một trang. Giờ mỗi trang chỉ đọc một lượt: với 100.000 hội thoại khách, lọc "cần trả lời" từ khoảng 200 ms còn 130 ms, lọc theo bot từ 205 ms còn 135 ms.
+- **Hòm thư đang mở mà chưa có tin mới thì gần như không tốn sức máy.** Hòm thư tự hỏi lại mỗi 5 giây. Khi chưa có gì thay đổi, máy trả lại ngay phần đã đọc thay vì đọc lại từ đầu: mỗi lượt hỏi từ 85-220 ms còn khoảng 30-40 ms. Có tin mới hay bất kỳ thay đổi nào là đọc lại ngay, không chờ.
+
+## [0.726.0] - 2026-12-14
+### Thêm mới
+- **Dừng, tạm dừng, làm tiếp việc nền bằng lời nói.** Nhắn "tạm dừng việc đó", "làm tiếp đi" hay "hủy việc đó" là Javis làm theo, không cần tìm nút.
+### Sửa lỗi
+- **Hết cảnh kẹt "Đường file sản phẩm không hợp lệ".** Javis chọn sai chỗ lưu thì tự đổi sang thư mục `exports/` rồi làm tiếp. Việc cũ đang kẹt vì lỗi này, hay đang chờ bấm Cho phép, cũng tự chạy lại.
+### Cải thiện
+- **Thẻ mục tiêu trong chat chỉ còn một dòng.** Dòng đó ghi việc gì và đang ở trạng thái nào. Bấm mũi tên mới mở chi tiết. Thẻ cũ của cùng một việc tự ẩn.
+- **Không còn bước nào chờ bạn duyệt.** Bỏ nút "Đúng ý / Chưa đúng ý" và bước "Cho phép ghi file". Javis nhận việc là làm luôn ở nền, có sản phẩm là báo xong và nói rõ phần nào Javis không tự kiểm được. Chưa đúng ý thì bạn nhắn trong chat hoặc hủy.
+
+## [0.725.1] - 2026-12-14
+### Sửa lỗi
+- **Tải cả thư mục giờ có báo "Đang nén" suốt thời gian chờ.** Trước đây sau khi bấm tải thư mục, màn hình không báo gì cho tới khi file .zip bắt đầu tải về. Với thư mục lớn, quãng chờ đó có thể kéo dài vài chục giây tới vài phút, trông như bấm hụt. Trên điện thoại còn tệ hơn vì nút nằm trong menu đã đóng. Giờ cuối màn hình hiện một dòng báo có số file và dung lượng, và tự tắt khi file bắt đầu tải. Áp dụng cho cả ba chỗ tải thư mục: thanh nút trang Tệp tin, hàng thư mục trong danh sách, và menu ở cây thư mục.
+
+## [0.725.0] - 2026-12-14
+### Thêm mới
+- **Nút "Cập nhật tất cả" trong Javis Store.** Khi từ 2 gói đã cài có bản mới, băng báo ở đầu trang Store có thêm một nút. Bấm vào là thấy danh sách từng gói kèm số bản cũ và bản mới, gói nào có chạy mã đều ghi rõ, xác nhận một lần là Javis cập nhật lần lượt hết.
+- **Gói đang bật vẫn bật, gói đang tắt vẫn tắt.** Gói thay cho một gói khác thì danh sách ghi rõ tên gói bị thay. Gói nào tải về khác với thông tin kho công bố, hoặc có trợ lý nằm ở bộ não khác, thì Javis bỏ qua riêng gói đó và nói lý do ngay trong danh sách, các gói còn lại vẫn cập nhật.
+### Sửa lỗi
+- **Thông báo "Store có bản mới" không còn bị lọc mất.** Trước đây nếu nhóm "Cập nhật" đặt ở mức "Đáng chú ý trở lên" thì thông báo này bị xếp vào mục đã lọc và coi như đã đọc. Giờ nó hiện ở chuông như bình thường. Bản mới nào từng bị lọc sẽ được báo lại một lần.
+- **Để dashboard mở cả ngày vẫn nhận được thông báo bản mới.** Trước đây Javis chỉ kiểm lúc tải lại trang. Giờ nó kiểm cả khi trang đang mở, vẫn tối đa 6 giờ một lần và không chạy gì khi không ai mở Javis.
+
 ## [0.724.4] - 2026-12-14
 ### Sửa lỗi
 - **Hết cửa sổ "Can not find script file ... javis-watchdog.vbs" bật lên mỗi phút trên Windows.** Gỡ Javis giờ xoá luôn tác vụ canh server trong Task Scheduler. Tác vụ cũ hoặc đang trỏ vào thư mục cũ được Javis tự đăng ký lại khi khởi động, và nếu tệp chạy bị mất (xoá thư mục, phần mềm diệt virus cách ly) thì Windows lặng lẽ bỏ qua thay vì hiện hộp lỗi.
