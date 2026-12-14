@@ -8,6 +8,38 @@ English entries start at 0.66.0. Every earlier release is described in the Vietn
 
 Format: each release is a `## [x.y.z] - date` block, with changes grouped under `### Added / Fixed / Improved / Security`.
 
+## [0.729.0] - 2026-12-14
+### Added
+- **Bot active hours have a Timezone box.** It defaults to Follow the system, the timezone in Settings, and follows it when you change it there. A bot whose customers live elsewhere can use their timezone, e.g. Asia/Tokyo, so 08:00 means 08:00 there.
+
+## [0.728.1] - 2026-12-14
+### Improved
+- **The app opens lighter: the Models page and the Apps page load only when needed.** Their code used to be downloaded and read every time the app opened, although most visits never go there. They now live in their own files, loaded when you open the page, or in the background once the app is up. The code read at start-up is about 274 KB (9%) smaller. Both pages work as before.
+
+## [0.728.0] - 2026-12-14
+### Improved
+- **The first step of the welcome wizard is now language and time zone.** Picking a language turns the whole wizard to it at once, the account step included.
+- **A new install no longer asks for an activation code.** Open the Javis link and create the account right away, from any device. Create it right after installing, because until then whoever opens the link first becomes the owner.
+- If a stranger got there first, set `JAVIS_ADMIN_PASSWORD` and `JAVIS_RESET_2FA=1` on Hostinger and Redeploy to take it back. A server that had an owner and lost the password stays locked as before.
+- To keep the code as before, set `JAVIS_REQUIRE_SETUP_CODE=1`. The code then waits in the logs, and the help popup has copy buttons.
+
+## [0.727.3] - 2026-12-14
+### Improved
+- **The Work page opens fast however many old jobs there are.** Tested with 200,000 jobs: opening the board went from about 1.9 seconds to under 0.1, and the change check every 3 seconds from 0.4 seconds to a few milliseconds. Speed no longer depends on the number of archived jobs.
+- **The "time saved" statistics load about 10 times faster** (3.8 seconds down to 0.4 in the test above).
+- **Running job counts per assistant load about 6 times faster** with many teams (tested with 300 teams: 6.9 seconds down to 1.1).
+- **Search in a team chat is about 10 times faster** in a team with 100,000 messages: a search with no result went from 6.8 seconds to 0.7, and one with results takes a few hundredths of a second.
+- **Each job status change is lighter** on a board with thousands of jobs: the file `Javis/kanban.json` keeps the same content, now with one job per line.
+
+## [0.727.2] - 2026-12-14
+### Fixed
+- **An assistant with Auto on no longer does work outside its role.** Before, every assistant scanned every connected source on each self-wake and read the same talk you had with Javis, so a narrow assistant picked up another one's work and reported on it day after day. The assistant's role is now the boundary of a self-wake.
+- **Work outside the role gets one sentence, and only when harm is near.** The assistant does not act on it or set a check-back for it. To have an assistant look after more, write it into its Role line.
+
+## [0.727.1] - 2026-12-14
+### Fixed
+- **A bot's first reply after a restart no longer stalls the other bots and channels.** Loading the plugins (about 0.3 s) used to hold all of Javis; it now runs in the background.
+
 ## [0.727.0] - 2026-12-14
 ### Improved
 - **The Apps page stays tidy with many accounts.** Each service is now a list of rows: status dot, name, permission and a "..." button. A card shows the first 5 accounts, and "Show all" opens the rest.

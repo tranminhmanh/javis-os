@@ -6,6 +6,38 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 
 Định dạng: mỗi phiên bản là một khối `## [x.y.z] - ngày`, bên dưới nhóm thay đổi theo `### Thêm mới / Sửa lỗi / Cải thiện / Bảo mật`.
 
+## [0.729.0] - 2026-12-14
+### Thêm mới
+- **Giờ trực của bot có ô Múi giờ.** Mặc định là Theo hệ thống, tức múi giờ trong Cài đặt, và tự đổi theo khi bạn đổi ở đó. Bot bán cho khách ở nơi khác thì chọn múi giờ của khách, vd Asia/Tokyo, để 08:00 là 08:00 giờ bên đó.
+
+## [0.728.1] - 2026-12-14
+### Cải thiện
+- **Mở app nhẹ hơn: trang Mô hình và trang Ứng dụng chỉ nạp khi cần.** Trước đây mã của hai trang này luôn được tải và đọc ngay lúc mở app, dù phần lớn lần mở bạn không vào đó. Giờ chúng nằm ở file riêng, được nạp khi bạn mở trang, hoặc nạp ngầm sau khi app đã mở xong. Phần mã phải đọc lúc mở app giảm khoảng 274 KB (9%). Hai trang vẫn hoạt động y như cũ.
+
+## [0.728.0] - 2026-12-14
+### Cải thiện
+- **Bước đầu tiên của màn cài đặt giờ là chọn ngôn ngữ và múi giờ.** Chọn xong là cả màn đổi ngay sang ngôn ngữ đó, kể cả bước tạo tài khoản.
+- **Cài mới không còn hỏi mã kích hoạt.** Mở link Javis là tạo tài khoản được ngay, từ máy nào cũng vậy. Hãy tạo tài khoản ngay sau khi cài, vì trước đó ai mở link trước sẽ thành chủ.
+- Lỡ người lạ tạo trước: điền `JAVIS_ADMIN_PASSWORD` và `JAVIS_RESET_2FA=1` trong Hostinger rồi Redeploy để lấy lại. Máy đã có chủ mà mất mật khẩu thì vẫn khoá như cũ.
+- Muốn giữ mã như trước: đặt `JAVIS_REQUIRE_SETUP_CODE=1`. Mã khi đó nằm sẵn trong Logs, popup hướng dẫn có nút chép lệnh.
+
+## [0.727.3] - 2026-12-14
+### Cải thiện
+- **Trang Việc mở nhanh dù đã có rất nhiều việc cũ.** Thử với 200.000 việc: mở bảng từ khoảng 1,9 giây còn dưới 0,1 giây, lần kiểm tra thay đổi mỗi 3 giây từ 0,4 giây còn vài phần nghìn giây. Tốc độ giờ không còn phụ thuộc vào số việc đã lưu trữ.
+- **Thống kê "thời gian tiết kiệm" tải nhanh hơn khoảng 10 lần** (3,8 giây còn 0,4 giây ở mức thử trên).
+- **Số việc đang chạy của từng trợ lý tải nhanh hơn khoảng 6 lần** khi có nhiều nhóm (thử với 300 nhóm: 6,9 giây còn 1,1 giây).
+- **Tìm trong chat nhóm nhanh hơn khoảng 10 lần** ở nhóm có 100.000 tin: tìm không ra từ 6,8 giây còn 0,7 giây, tìm có kết quả còn vài chục phần nghìn giây.
+- **Mỗi lần một việc đổi trạng thái nhẹ hơn** khi bảng có hàng nghìn việc: file `Javis/kanban.json` vẫn cùng nội dung, giờ mỗi việc nằm trên một dòng.
+
+## [0.727.2] - 2026-12-14
+### Sửa lỗi
+- **Trợ lý bật Auto không còn làm việc ngoài vai.** Trước đây mỗi lần tự thức, trợ lý nào cũng quét mọi nguồn đã kết nối và đọc chung chuyện bạn vừa bàn với Javis, nên trợ lý vai hẹp hay nhặt việc của trợ lý khác rồi báo cáo ngày này qua ngày khác. Giờ vai của trợ lý là ranh giới của lượt tự thức.
+- **Việc ngoài vai chỉ được nhắc một câu khi sắp gây hại.** Trợ lý không tự làm, không tự hẹn giờ kiểm lại cho việc đó. Muốn trợ lý lo thêm việc gì, ghi vào dòng Vai trò của nó.
+
+## [0.727.1] - 2026-12-14
+### Sửa lỗi
+- **Lượt trả lời đầu tiên của bot sau khi khởi động không còn làm khựng các bot và kênh khác.** Việc nạp plugin (khoảng 0,3 giây) trước đây chạy chặn cả Javis, nay chạy ở nền.
+
 ## [0.727.0] - 2026-12-14
 ### Cải thiện
 - **Trang Ứng dụng gọn hơn khi nối nhiều tài khoản.** Mỗi dịch vụ giờ là một danh sách dòng: chấm trạng thái, tên, quyền và nút "...". Thẻ hiện 5 tài khoản đầu, bấm "Xem tất cả" để mở hết.
