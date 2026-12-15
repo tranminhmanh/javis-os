@@ -8,6 +8,50 @@ English entries start at 0.66.0. Every earlier release is described in the Vietn
 
 Format: each release is a `## [x.y.z] - date` block, with changes grouped under `### Added / Fixed / Improved / Security`.
 
+## [0.741.0] - 2026-12-15
+### Security
+- An account other than the owner now only reads a brain it was granted. Writing is a grant of its own from user management (for example for an admin, or for a person's own brain), asked again at every write so taking it back holds at once.
+### Improved
+- When a brain is read-only for that person, Javis says so and puts the content in its answer instead of trying to write a file.
+
+## [0.740.0] - 2026-12-15
+### Added
+- A signed-in account that is not the owner can now chat in its own confined lane: no shell, no direct file access, only hub tools within the access the owner granted. Each account sees only its own chats and running turns.
+- It opens only a brain of the list that is granted to it (the default brain too). Every model the owner picks runs, each held on its own path; Grok Build runs with no tools.
+### Security
+- Claude Code and Antigravity in such a turn hold only that turn's key, never the install's hub token.
+- Such an account cannot write a brain's memory, skills, agents, workflows or instruction files such as CLAUDE.md, CLAUDE.local.md and AGENTS.md, which the owner's own turns load as instructions. Self-learning, chat recall and the outside AI's chat tools skip such an account's chats too.
+- The hub always gives such a turn a customer bot's tool list, whatever its caller passed: no terminal, no writes into folders that hold code that runs (plugins, loops, .git, .claude).
+- The main model's own errors are not shown to such an account, as they can name the owner's keys or plans.
+### Improved
+- A Windows junction is recognized as a linked brain on Python 3.10 and 3.11 (it was wrongly refused).
+
+## [0.739.0] - 2026-12-15
+### Improved
+- **Decide a failed-check job right in the chat.** The card in the chat now has what the Jobs tab has: the work done, the open points with tick boxes, "Use the result" and "Run it again", and an optional note.
+- **One tap and it is done.** The card's buttons act at once instead of sending a message for the AI to read, so they are faster, use no model turn and cannot be misread.
+- **The chat and the Jobs tab always agree.** A pick made in one updates the other, and the chat card turns into "Result used" or "Sent back to run again".
+- **Nothing is missed in another conversation.** A job no chat gave reports to Javis Core; the chat you have open shows one line with an "Open" button that takes you there.
+
+## [0.738.0] - 2026-12-15
+### Added
+- **The Storage tab shows what fills the disk.** A colour bar and a list from largest to smallest: Docker, backups, trash, caches, logs, brains, Javis data, system. Each row says Safe to clean, Ask first or Keep, matching what Ask AI to clean up may do.
+### Improved
+- **A clear banner when the disk is nearly full**, at the top of the page: how much is left, how much is safe to clean, with Ask AI to clean up and a way to the details. The Storage card turns to the warning colour.
+- **The Ask AI to clean up request carries the measured groups**, so the AI knows where to look first.
+
+## [0.737.0] - 2026-12-15
+### Added
+- **Store channels can now bring comments into the inbox**, like Facebook comments: they sit under Comments, show the post card on top, and every comment has a Reply button. The Pancake chat pack uses this for TikTok, Shopee, Lazada... comments.
+### Improved
+- **Channel account settings can offer a choice**, not only a number, so a channel pack can let you pick a mode (such as how comments are handled).
+
+## [0.736.0] - 2026-12-15
+### Added
+- **Javis cleans up old Codex session logs.** Once a day, logs not written for 7 days are deleted, and each ChatGPT account keeps its logs under 3 GB (oldest first when over). The Codex folder no longer grows to tens of GB.
+- **Old chats still carry on.** A chat in use keeps writing to its log, so it stays; a chat left for longer is re-seeded from Javis's own history on its next turn. Token statistics are refreshed before each cleanup, so no figures are lost.
+- Change it with `JAVIS_CODEX_LOG_DAYS` and `JAVIS_CODEX_LOG_MAX_GB`, or turn it off with `JAVIS_CODEX_LOG_CLEANUP=0`.
+
 ## [0.735.0] - 2026-12-15
 ### Improved
 - **Failed-check cards are shorter and easier to read.** The first line says "Done, 3 points not met", the work done comes first, each open point is one short plain line, and ids and times fold under "Show details". The card is amber now; red is kept for real errors.

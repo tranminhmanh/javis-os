@@ -6,6 +6,50 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 
 Định dạng: mỗi phiên bản là một khối `## [x.y.z] - ngày`, bên dưới nhóm thay đổi theo `### Thêm mới / Sửa lỗi / Cải thiện / Bảo mật`.
 
+## [0.741.0] - 2026-12-15
+### Bảo mật
+- Tài khoản không phải chủ giờ chỉ được đọc brain được cấp. Ghi là quyền riêng do phần quản lý người dùng cấp (ví dụ cho Admin, hoặc cho brain riêng của từng người), hỏi lại ở mỗi lần ghi nên thu hồi có hiệu lực ngay.
+### Cải thiện
+- Khi brain chỉ được đọc, Javis nói rõ với người đó và đưa nội dung vào câu trả lời thay vì thử ghi file.
+
+## [0.740.0] - 2026-12-15
+### Thêm mới
+- Tài khoản đã đăng nhập mà không phải chủ giờ chat được trên khung chat, trong một làn riêng bị nhốt: không lệnh máy, không đọc ghi file trực tiếp, chỉ công cụ qua trung tâm kết nối theo đúng quyền chủ cấp. Mỗi tài khoản chỉ thấy cuộc trò chuyện và lượt đang chạy của chính mình.
+- Chỉ mở brain nằm trong danh sách và được cấp cho tài khoản đó (kể cả brain mặc định). Bộ não chủ chọn nào cũng chạy được, mỗi cái bị siết trên chính đường của nó; riêng Grok Build chạy không công cụ.
+### Bảo mật
+- Claude Code và Antigravity của lượt tài khoản khác chỉ cầm khoá riêng của lượt, không cầm khoá chung của máy.
+- Tài khoản khác không ghi được vào bộ nhớ, skill, agent, workflow và các file chỉ dẫn như CLAUDE.md, CLAUDE.local.md, AGENTS.md của brain, vì lượt của chủ nạp các file đó như chỉ dẫn. Tự học, nhắc lại chat cũ và công cụ chat cho AI bên ngoài cũng bỏ qua cuộc trò chuyện của tài khoản khác.
+- Lượt của tài khoản khác luôn nhận danh sách công cụ kiểu chatbot ở hub, dù nơi gọi truyền gì: không terminal, không ghi vào thư mục chứa mã chạy (plugins, vòng lặp, .git, .claude).
+- Lỗi của bộ não chính không hiện cho tài khoản khác, vì có thể nêu khoá hay gói của chủ.
+### Cải thiện
+- Junction Windows trên Python 3.10, 3.11 được nhận là brain liên kết (trước đây bị chặn nhầm).
+
+## [0.739.0] - 2026-12-15
+### Cải thiện
+- **Quyết việc "chưa đạt" ngay trong khung chat.** Thẻ trong khung chat giờ có đủ như bên tab Công việc: phần đã làm, các chỗ chưa đạt kèm ô tích, hai nút "Dùng kết quả" và "Làm lại", thêm lời dặn nếu cần.
+- **Bấm là xong ngay.** Nút trong thẻ chạy thẳng, không gửi tin cho AI đọc lại nên nhanh hơn, không tốn lượt chạy model và không bị hiểu sai.
+- **Khung chat và tab Công việc luôn khớp nhau.** Quyết ở đâu thì nơi kia tự cập nhật, thẻ trong chat đổi thành dòng "Đã dùng kết quả" hoặc "Đã gửi đi làm lại".
+- **Không bỏ sót việc ở cuộc trò chuyện khác.** Việc không giao từ khung chat nào sẽ báo về Javis Core; khung chat bạn đang mở hiện thêm một dòng nhắc kèm nút "Mở" để tới thẳng đó.
+
+## [0.738.0] - 2026-12-15
+### Thêm mới
+- **Tab Ổ lưu trữ có thẻ "Cái gì đang chiếm ổ".** Một thanh màu và danh sách từ lớn tới nhỏ: Docker, bản sao lưu, thùng rác, cache, log, Brain, dữ liệu Javis, hệ thống. Mỗi dòng ghi rõ Dọn an toàn, Hỏi trước hay Giữ nguyên, khớp với điều nút Nhờ AI dọn được phép làm.
+### Cải thiện
+- **Ổ sắp đầy thì có băng cảnh báo rõ ràng** ở đầu trang: còn bao nhiêu, dọn an toàn được khoảng bao nhiêu, kèm nút Nhờ AI dọn và Xem chi tiết. Thẻ Ổ lưu trữ đổi sang màu cảnh báo.
+- **Câu nhờ AI dọn mang theo số đo từng nhóm**, nên AI biết ngay nên nhìn vào đâu.
+
+## [0.737.0] - 2026-12-15
+### Thêm mới
+- **Kênh cài từ Store giờ đưa được bình luận vào Hộp thư**, giống bình luận Facebook: nằm ở mục Bình luận, có thẻ bài viết ở đầu, mỗi bình luận có nút Trả lời. Gói Pancake hội thoại dùng phần này để đưa bình luận TikTok, Shopee, Lazada... vào Hộp thư.
+### Cải thiện
+- **Cài đặt của tài khoản kênh có thêm ô chọn**, không chỉ ô nhập số, để gói kênh cho chọn chế độ (ví dụ cách xử lý bình luận).
+
+## [0.736.0] - 2026-12-15
+### Thêm mới
+- **Javis tự dọn nhật ký phiên Codex cũ.** Mỗi ngày một lần, nhật ký không được ghi thêm quá 7 ngày bị xoá, và tổng nhật ký của mỗi tài khoản ChatGPT giữ dưới 3 GB (quá thì xoá cái cũ nhất trước). Thư mục Codex không còn phình lên hàng chục GB.
+- **Chat cũ vẫn dùng tiếp được.** Chat đang dùng luôn ghi tiếp vào nhật ký của nó nên không bị xoá; chat bỏ lâu thì lượt sau Javis tự nạp lại từ lịch sử của mình. Thống kê token được cập nhật trước mỗi lần dọn nên không mất số liệu.
+- Đổi bằng `JAVIS_CODEX_LOG_DAYS` và `JAVIS_CODEX_LOG_MAX_GB`, tắt bằng `JAVIS_CODEX_LOG_CLEANUP=0`.
+
 ## [0.735.0] - 2026-12-15
 ### Cải thiện
 - **Thẻ "máy kiểm chưa đạt" gọn và dễ đọc hơn.** Dòng đầu nói luôn "Xong, còn 3 chỗ chưa đạt", phần đã làm lên trước, mỗi chỗ chưa đạt là một dòng ngắn bằng lời thường, mã bài và giờ phút gập vào "Xem chi tiết". Thẻ đổi sang màu cam, màu đỏ để dành cho lỗi thật.
