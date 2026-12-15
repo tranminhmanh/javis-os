@@ -60,7 +60,9 @@ _DEFAULT = {
     # Nhà cung cấp giọng đọc (TTS). edge = Edge TTS miễn phí (mặc định, dự phòng).
     # openai = OpenAI TTS (dùng model.openai_api_key). elevenlabs = ElevenLabs (key riêng).
     "voice": {
-        "tts_provider": "edge",                       # edge | openai | elevenlabs
+        "tts_provider": "edge",                       # edge | openai | elevenlabs | vieneu
+        "vieneu_url": "http://127.0.0.1:8000",        # server VieNeu-TTS (OpenAI-compatible)
+        "vieneu_voice": "Mai Anh",                    # giọng preset của VieNeu
         "openai_tts_voice": "alloy",                  # alloy|echo|fable|onyx|nova|shimmer|ash|sage|coral
         "openai_tts_model": "gpt-4o-mini-tts",        # hoặc tts-1 / tts-1-hd
         "elevenlabs_key": "",

@@ -9984,9 +9984,9 @@ async def settings_set(section: str = Form(...), data: str = Form("{}")):
             cfg["image"]["strip_c2pa"] = bool(patch["strip_c2pa"])
     elif section == "voice":
         v = cfg.setdefault("voice", {})
-        if patch.get("tts_provider") in ("edge", "openai", "elevenlabs"):
+        if patch.get("tts_provider") in ("edge", "openai", "elevenlabs", "vieneu"):
             v["tts_provider"] = patch["tts_provider"]
-        for k in ("openai_tts_voice", "openai_tts_model", "elevenlabs_voice"):
+        for k in ("openai_tts_voice", "openai_tts_model", "elevenlabs_voice", "vieneu_url", "vieneu_voice"):
             if patch.get(k):
                 v[k] = str(patch[k]).strip()
         # 0.298.0: the Edge voice is kept here too, not only in one browser's localStorage. Before, a voice
@@ -22750,6 +22750,19 @@ async def _tts_openai(text: str, rate: str, cfg: dict) -> bytes:
         return r.content
 
 
+async def _tts_vieneu(text: str, cfg: dict) -> bytes:
+    """VieNeu-TTS local server (OpenAI-compatible). It only returns pcm/wav, so the browser gets audio/wav."""
+    import httpx
+    v = cfg.get("voice", {}) or {}
+    base = (v.get("vieneu_url") or "http://127.0.0.1:8000").rstrip("/")
+    payload = {"model": "vieneu-v3-turbo", "voice": v.get("vieneu_voice") or "Mai Anh",
+               "input": text, "response_format": "wav"}
+    async with httpx.AsyncClient(timeout=120) as client:
+        r = await client.post(f"{base}/v1/audio/speech", json=payload)
+        r.raise_for_status()
+        return r.content
+
+
 async def _tts_elevenlabs(text: str, cfg: dict) -> bytes:
     import tts_eleven   # 0.255.0: model that speaks Vietnamese, shared with voice notes
     return await tts_eleven.synth(text, cfg)
@@ -22796,6 +22809,10 @@ async def tts(
             audio = await _tts_openai(text, rate, cfg)
         elif provider == "elevenlabs":
             audio = await _tts_elevenlabs(text, cfg)
+        elif provider == "vieneu":
+            audio = await _tts_vieneu(text, cfg)
+            if audio:
+                return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-cache"})
         else:
             return await _edge_streaming()
     except Exception as e:
