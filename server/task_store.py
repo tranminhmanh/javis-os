@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+import identity
 import team_migration
 
 
@@ -53,6 +54,9 @@ _TEAM_COLUMNS = (
     ('acceptance_ready', 'INTEGER NOT NULL DEFAULT 0'),
     ('acceptance_revision', 'INTEGER NOT NULL DEFAULT 0'),
     ('acceptance_contract_version', 'INTEGER NOT NULL DEFAULT 0'),
+    # The account a job belongs to when it is not the owner's (identity.py). Not `created_by`: that column says
+    # whether a person or an agent queued the job. Empty is the owner, which is every job made before this column.
+    ("user_id", "TEXT NOT NULL DEFAULT ''"),
 )
 _TEAM_ORDER = "(team_prio IS NULL), team_prio, team_seq"
 
@@ -468,11 +472,14 @@ class TaskStore:
         task_id: str = "",
         dedupe_title: bool = True,
         metadata: Optional[dict] = None,
+        user_id: Optional[str] = None,
     ) -> str:
+        """`user_id` is the account the job belongs to; left out, it is whoever is acting now (identity.py)."""
         root = str(brain_root)
         self.ensure_board(root)
         title = (title or intent or "Task")[:160]
         normalized = norm_title(title)
+        owner_of = identity.creator(user_id)
         ts = now()
         with self._lock:
             self._tx()
@@ -491,10 +498,12 @@ class TaskStore:
                         # The index is named: with `idx_tasks_board_created` in the store the planner walked every job
                         # of the brain in age order looking for the title, instead of the few unfinished ones.
                         f"""SELECT id FROM tasks INDEXED BY idx_tasks_board_status
-                            WHERE brain_root=? AND normalized_title=? AND lane<>'team'
+                            WHERE brain_root=? AND normalized_title=? AND lane<>'team' AND user_id=?
                               AND status IN ({','.join('?' for _ in ACTIVE_STATUS)})
                             ORDER BY created_at LIMIT 1""",
-                        (root, normalized, *sorted(ACTIVE_STATUS)),
+                        # Only the same account's job is the same job: merged across accounts, a new job of the owner
+                        # would vanish into a held job of a locked account.
+                        (root, normalized, owner_of, *sorted(ACTIVE_STATUS)),
                     ).fetchone()
                     if row:
                         self._db.commit()
@@ -507,15 +516,15 @@ class TaskStore:
                         id, brain_root, title, normalized_title, intent, route,
                         capability, execution_mode, priority, status, needs_approval,
                         created_by, chat_id, idempotency_key, max_attempts,
-                        created_at, updated_at, metadata_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        created_at, updated_at, metadata_json, user_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         tid, root, title, normalized, intent or title, route or "auto",
                         capability or "auto", execution_mode or "auto",
                         max(1, min(3, int(priority or 2))), safe_status,
                         int(bool(needs_approval)), created_by or "user", str(chat_id or ""),
                         idempotency_key or "", max(1, int(max_attempts or 3)), ts, ts,
-                        _json(metadata or {}),
+                        _json(metadata or {}), owner_of,
                     ),
                 )
                 for dep in dict.fromkeys(str(d) for d in (deps or []) if str(d)):
@@ -1151,7 +1160,9 @@ class TaskStore:
                 self._db.rollback()
                 raise
 
-    def next_candidate(self, brain_root: str) -> Optional[dict]:
+    def next_candidate(self, brain_root: str, allow=None) -> Optional[dict]:
+        """The next job to start on this board. `allow(user_id)` can hold back the jobs of an account (the stored
+        `user_id`, "" for the owner): a job it refuses is skipped and stays queued."""
         with self._lock:
             # Trợ lý đang chạy một việc giao trực tiếp thì việc kế của CÙNG trợ lý đứng chờ; việc khác vẫn đi tiếp
             # (không bỏ đói ai), và việc của trợ lý đó vẫn theo đúng thứ tự (FIFO trong cùng ưu tiên).
@@ -1177,6 +1188,8 @@ class TaskStore:
             row = None
             for r in cur:
                 if busy and agent_prefix(r["idempotency_key"]) in busy:
+                    continue
+                if allow is not None and not allow(r["user_id"]):
                     continue
                 row = r
                 break
@@ -1593,6 +1606,7 @@ class TaskStore:
                 # A new instruction is a new piece of work: it gets its own automatic fix round.
                 meta.pop("acceptance_fixes", None)
                 meta.pop("acceptance_from", None)
+                meta.pop("acceptance_points", None)
                 self._db.execute(
                     """UPDATE tasks SET status='ready', block_kind='', block_reason='', attempts=0,
                        metadata_json=?, claimed_by='', claim_expires_at=0, not_before=0,
@@ -1667,6 +1681,8 @@ class TaskStore:
                     return None, "not_waiting"
                 meta = _loads(row["metadata_json"], {})
                 reason = str(row["block_reason"] or "").strip()[:QA_TEXT_MAX]
+                # The points were for this decision; the next check writes its own.
+                meta.pop("acceptance_points", None)
                 if decision == "fix":
                     qa = [x for x in (meta.get("qa") or []) if isinstance(x, dict)]
                     qa.append({"kind": "acceptance_fix", "q": reason, "a": reason, "by": by,
@@ -1702,11 +1718,15 @@ class TaskStore:
         return self.get_task(task_id), ""
 
     def set_acceptance(self, task_id: str, state: str, why: str = "",
-                       handoff: Optional[list] = None) -> Optional[dict]:
+                       handoff: Optional[list] = None, meta: Optional[dict] = None) -> Optional[dict]:
         """Record a re-check of a finished job (0.411.0). `state`: "checking" while it runs, "ai" when it passed,
         "failed" when it did not, "unverified" when the checker could not run again. Only a done or review job is
         touched. A failed re-check goes straight to the owner as `acceptance_failed` (fix and run again, or accept
-        as is): the owner asked for this check, so the job is not rerun behind their back."""
+        as is): the owner asked for this check, so the job is not rerun behind their back.
+
+        `meta` (2026-12-15): metadata keys the check sets alongside (its points, its small notes); a `None` value
+        drops the key."""
+        extra = dict(meta or {})
         with self._lock:
             self._tx()
             try:
@@ -1717,6 +1737,12 @@ class TaskStore:
                     self._db.rollback()
                     return None
                 meta = _loads(row["metadata_json"], {})
+                if state != "checking":
+                    for key, value in extra.items():
+                        if value is None:
+                            meta.pop(key, None)
+                        else:
+                            meta[key] = value
                 if state == "failed":
                     reason = (why or "").strip()[:QA_TEXT_MAX]
                     meta["acceptance_check"] = "failed"

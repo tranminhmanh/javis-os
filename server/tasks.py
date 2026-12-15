@@ -31,7 +31,9 @@ from typing import Any, Callable, Iterable, List, Optional
 from fastapi import APIRouter, Form, Query
 
 from claude_cli import claude_engine, cancel_all, _empty_mcp_file
+import access
 import aux_engine
+import identity
 import job_scorecard
 import channel_context
 import localefmt          # giờ hiển thị theo múi giờ người dùng, không phải giờ máy chủ
@@ -73,6 +75,27 @@ _TEN_GOI = {
     "antigravity-cli": "Google Antigravity",
     "gemini-cli": "Google",
 }
+
+
+def _account_may_run(stored_user) -> bool:
+    """May a queued job of this account start now. `stored_user` is the job's `user_id` column, "" for the owner.
+    A job of an account that is locked, removed, or left without a permission provider stays queued (access.py),
+    and so does one whose stored value is not an account id at all."""
+    stored_user = str(stored_user or "").strip()
+    return access.account_open(stored_user) if stored_user else True
+
+
+def _scan_gate():
+    """`_account_may_run` for one pass over the queue: each account is asked once, not once per queued job, since
+    the store calls it for every row while it holds its lock."""
+    answers: dict = {}
+
+    def allow(stored_user) -> bool:
+        key = str(stored_user or "").strip()
+        if key not in answers:
+            answers[key] = _account_may_run(key)
+        return answers[key]
+    return allow
 
 
 def _ten_goi_het_luot(engine: str) -> str:
@@ -242,7 +265,6 @@ _BUCKET_SEP = "\x1f"
 
 
 ACCEPTANCE_POINTS_SHOWN = 3
-ACCEPTANCE_FILES_SHOWN = 3
 _POINT_BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 
 
@@ -256,6 +278,76 @@ def acceptance_points(why: str, limit: int = ACCEPTANCE_POINTS_SHOWN) -> list:
     if len(lines) <= 1:
         lines = [x.strip() for x in re.split(r"(?<=[.!?;])\s+", lines[0] if lines else text) if x.strip()]
     return [x if len(x) <= 240 else x[:239].rstrip() + "…" for x in lines[:limit]]
+
+
+ACCEPTANCE_POINTS_KEY = "acceptance_points"   # the checker's points on a failed check, read by the Needs you card
+ACCEPTANCE_NOTES_KEY = "acceptance_notes"     # small points of a check that passed anyway, told with the result
+ACCEPTANCE_POINTS_MAX = 5
+_POINT_TEXT_MAX = 160
+_POINT_DETAIL_MAX = 400
+
+
+class AcceptanceVerdict(tuple):
+    """`(passed, why, how)` of `_check_acceptance`, plus what the card and the report show.
+
+    A tuple, so every caller (and every test fake returning a plain 3-tuple) still unpacks three values; read the extra
+    fields with `getattr(verdict, "points", [])`.
+
+    - `points`: the checker's unmet conditions, `{"text", "detail", "minor"}`. `text` is one short plain line for the
+      owner, `detail` the ids, times or files the worker needs, `minor` true when the result is usable as it is.
+    - `notes`: the texts of minor points on a check that passed because every point was minor (2026-12-15: a check
+      used to stop a job over a comment posted 3 minutes late, so the owner got a card for every small slip)."""
+
+    def __new__(cls, passed: bool, why: str, how: str, points: Optional[list] = None, notes: Optional[list] = None):
+        obj = super().__new__(cls, (passed, why, how))
+        obj.points = list(points or [])
+        obj.notes = list(notes or [])
+        return obj
+
+
+def _cut(text: Any, n: int) -> str:
+    t = " ".join(str(text or "").split())
+    return t if len(t) <= n else t[: n - 1].rstrip() + "…"
+
+
+def verdict_points(verdict: Any) -> list:
+    """The checker's `points` as `[{"text", "detail", "minor"}]`: at most `ACCEPTANCE_POINTS_MAX`, empty texts dropped,
+    `minor` true only when the checker said so (an unsure point blocks, as before)."""
+    raw = verdict.get("points") if isinstance(verdict, dict) else None
+    out = []
+    for p in raw if isinstance(raw, list) else []:
+        if isinstance(p, str):
+            p = {"text": p}
+        if not isinstance(p, dict):
+            continue
+        text = _cut(p.get("text"), _POINT_TEXT_MAX)
+        if not text:
+            continue
+        detail = _cut(p.get("detail"), _POINT_DETAIL_MAX)
+        out.append({"text": text, "detail": detail if detail != text else "", "minor": p.get("minor") is True})
+        if len(out) >= ACCEPTANCE_POINTS_MAX:
+            break
+    return out
+
+
+def points_reason(points: list) -> str:
+    """The failed check's reason as one line per point, blocking points first, each with its detail: what the worker
+    reads on a fix round and the Tasks page shows."""
+    order = [p for p in points if not p.get("minor")] + [p for p in points if p.get("minor")]
+    return "\n".join("- " + p["text"] + (f" ({p['detail']})" if p.get("detail") else "") for p in order)
+
+
+def acceptance_reply_buttons(task: dict) -> list:
+    """The two tap buttons of a failed-check report: use the result, or run it again. Each sends a full sentence with
+    the job's id, since a tap may come long after the message and Javis then calls `javis_task` op=accept or op=fix."""
+    tid, title = str(task.get("id") or ""), _cut(task.get("title"), 80)
+    return [
+        {"label": localefmt.chu("Dùng kết quả", "Use the result"),
+         "reply": localefmt.chu(f"Dùng kết quả của việc \"{title}\" (mã {tid})",
+                                f"Use the result of the job \"{title}\" (id {tid})")},
+        {"label": localefmt.chu("Làm lại", "Run it again"),
+         "reply": localefmt.chu(f"Làm lại việc \"{title}\" (mã {tid})", f"Run the job \"{title}\" again (id {tid})")},
+    ]
 
 
 def _report_buttons(fn, raw: str) -> dict:
@@ -272,18 +364,24 @@ def _report_buttons(fn, raw: str) -> dict:
     return {"buttons": btns}
 
 
-def _report_extra(fn, brain, dedup, level: str = "") -> dict:
+def _report_extra(fn, brain, dedup, level: str = "", user=None) -> dict:
     """`brain` and `dedup` for the report hook when it takes them (0.186.0); test fakes that only take the old
     arguments keep working. `level` "urgent" (2026-11-19) marks a report that waits on the owner (approval, review,
-    blocked), the only kind that still reaches the bell once plain answers became a red dot on the chat."""
+    blocked), the only kind that still reaches the bell once plain answers became a red dot on the chat.
+
+    `user` is the job's stored `user_id` column ("" for the owner). A hook that has a `user_id` parameter gets the
+    account the job belongs to, so the report goes to whoever queued the job. It is passed by name, not left to
+    "whoever is acting now": the worker that reports may have been started from someone else's request."""
     import inspect
     try:
-        ps = inspect.signature(fn).parameters.values()
+        ps = list(inspect.signature(fn).parameters.values())
     except (TypeError, ValueError):
         return {}
     if not any(p.name == "brain" or p.kind is p.VAR_KEYWORD for p in ps):
         return {}
     out = {"brain": str(brain or "")}
+    if user is not None and any(p.name == "user_id" for p in ps):
+        out["user_id"] = identity.created_by(user)
     if dedup:
         out["dedup"] = dedup
     if level:
@@ -292,6 +390,23 @@ def _report_extra(fn, brain, dedup, level: str = "") -> dict:
 
 
 _STALE_RUN_META_KEYS = ("fallback_from", "fallback_reason")
+
+
+def _keep_verdict(meta: dict, verdict: Any, every: bool = False) -> dict:
+    """Write the check's points (a failed check) and small notes (a passed one) into `meta`, dropping those of an
+    earlier check so a fix round never shows the last round's points. `every` keeps empty keys as `None`, for a store
+    update that must clear them."""
+    passed = bool(verdict[0]) if isinstance(verdict, tuple) and verdict else False
+    points = [] if passed else list(getattr(verdict, "points", None) or [])
+    notes = list(getattr(verdict, "notes", None) or []) if passed else []
+    for key, value in ((ACCEPTANCE_POINTS_KEY, points), (ACCEPTANCE_NOTES_KEY, notes)):
+        if value:
+            meta[key] = value
+        elif every:
+            meta[key] = None
+        else:
+            meta.pop(key, None)
+    return meta
 
 
 def _merge_run_metadata(prev_meta: Optional[dict], run_meta: Optional[dict], **extra) -> dict:
@@ -609,11 +724,12 @@ class TasksFeature:
     def _scan_candidates(self, active: set) -> list[dict]:
         """The blocking half of one dispatch pass: housekeeping writes and the next job of each auto board."""
         candidates: list[dict] = []
+        allow = _scan_gate()
         for root in self._brain_roots():
             self._housekeep(root, active)
             if self.store.board_mode(root) != "auto":
                 continue
-            task = self.store.next_candidate(root)
+            task = self.store.next_candidate(root, allow=allow)
             if task:
                 candidates.append(task)
         return candidates
@@ -651,7 +767,8 @@ class TasksFeature:
         worker_id = f"worker:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
         def _claim() -> Optional[dict]:
-            if not self.store.get_task(task_id):
+            task = self.store.get_task(task_id)
+            if not task or not _account_may_run(task.get("user_id")):
                 return None
             provider = str(aux_engine.read_spec().get("provider") or "")
             return self.store.claim(task_id, worker_id, LEASE_SECONDS, engine_provider=provider)
@@ -751,8 +868,11 @@ class TasksFeature:
                 final_task = await asyncio.to_thread(self.store.ask, tid, worker_id, self._cau_hoi_ghi_ngoai(treo),
                                             extra_meta={"once_pending": True})
                 return
-            tok = turn_context.bind(turn_context.make(
-                "kanban", chat_id=str(task.get("chat_id") or ""), job=job))
+            # The job runs as the account that queued it (identity.py): what it creates and the notice of its
+            # result belong to that account.
+            tok = turn_context.bind(identity.stamp_turn(
+                turn_context.make("kanban", chat_id=str(task.get("chat_id") or ""), job=job),
+                identity.user(identity.created_by(task.get("user_id")), "system"), str(task.get("brain_root") or "")))
             t_run = time.monotonic()
             try:
                 # #1165: a memory this job writes while a chat turn runs is not stamped with that chat as its source.
@@ -821,13 +941,15 @@ class TasksFeature:
                 # done. Before 0.107.0 nothing read `metadata.acceptance` after the run, so a
                 # report opening with "Chạy thử chưa xong... 3 bước ảnh không chạy được" went to
                 # Done (t_784c7a7b8fd6, run run_34d581306b1b47).
-                passed, why, how = await self._check_acceptance(task, result)
+                verdict = await self._check_acceptance(task, result)
+                passed, why, how = verdict
                 # Giữ metadata cũ (sổ hỏi đáp `qa`, điều kiện hoàn thành) dưới phần lần chạy này thêm.
                 metadata = _merge_run_metadata(
                     task.get("metadata"), metadata, acceptance_check=how,
                     # 0.411.0: how long the run took, shown on the card.
                     run_seconds=round(time.monotonic() - t_run),
                 )
+                _keep_verdict(metadata, verdict)
                 if passed and why:
                     # The checker moved steps only the owner can do over to "Left for you" (2026-11-21).
                     metadata[HANDOFF] = merge_handoff(metadata.get(HANDOFF), why.splitlines())
@@ -1728,8 +1850,16 @@ file the owner needs. A condition the worker could have done but skipped, or did
 owner_only. When owner_only is true, list those steps in handoff, one short line each, in the language
 of the goal, naming the file.
 
+POINTS: when pass is false, list every unmet condition in points, at most 5, in the language of the goal.
+- text: what is wrong, in plain words a non-technical owner reads in two seconds, at most 12 words. Counts, not
+  ids ("4 Facebook posts have comments 3 minutes late", not "#13816, #13934, ... offset +3 min").
+- detail: the ids, times, file names and exact values the worker needs to fix it. Empty when text says it all.
+- minor: true ONLY when the result is still fine to use as it is: a small timing offset, wording, formatting, a
+  cosmetic slip. Never minor: wrong or missing content, a missing deliverable, something sent, posted or changed
+  wrongly outside, wrong data, a step not done, a broken file. When unsure, false.
+
 Return ONLY one line of JSON, no markdown:
-{{"pass": true|false, "missing": "the unmet condition and why, one short sentence in the language of the goal", "owner_only": true|false, "handoff": []}}
+{{"pass": true|false, "points": [{{"text": "", "detail": "", "minor": false}}], "missing": "the unmet condition and why, one short sentence in the language of the goal", "owner_only": true|false, "handoff": []}}
 """.strip()
             out, error, _ = await asyncio.wait_for(
                 self._query(cli, prompt), timeout=ACCEPTANCE_TIMEOUT_SECONDS
@@ -1744,13 +1874,18 @@ Return ONLY one line of JSON, no markdown:
             return (False, admitted, "heuristic") if admitted else (True, "", "unverified")
         why = str(verdict.get("missing") or verdict.get("reason") or "").strip()
         if verdict["pass"]:
-            return True, "", "ai"
+            return AcceptanceVerdict(True, "", "ai")
         handoff = clean_lines(verdict.get(HANDOFF))
         if verdict.get("owner_only") is True and handoff:
             # Everything the worker could do is done; what is left is the owner's and the report says why and where.
             # Passing it here spares a fix run that would miss the same line again and a call to the owner.
-            return True, "\n".join(handoff), "ai"
-        return False, why, "ai"
+            return AcceptanceVerdict(True, "\n".join(handoff), "ai")
+        points = verdict_points(verdict)
+        if points and all(p["minor"] for p in points):
+            # 2026-12-15: only small slips (a few minutes off, wording): the result is usable, so the job is done and
+            # the slips ride along with the result instead of a fix round and a card for the owner.
+            return AcceptanceVerdict(True, "", "ai", notes=[p["text"] for p in points])
+        return AcceptanceVerdict(False, points_reason(points) or why, "ai", points=points)
 
     @staticmethod
     def _artifacts(result: str, root: str) -> list[dict]:
@@ -1793,7 +1928,11 @@ Return ONLY one line of JSON, no markdown:
         """
         # One bucket per recipient AND source brain (0.186.0): an empty chat id means "this brain's Javis Core", and
         # two brains' blocked jobs must not merge into one message.
+        # And per account: a blocked job of another account is told to that account, never merged into the owner's.
+        # The owner's bucket keeps its two-part key.
         chat_id = str(task.get("chat_id") or "") + _BUCKET_SEP + str(task.get("brain_root") or "")
+        if str(task.get("user_id") or ""):
+            chat_id += _BUCKET_SEP + str(task.get("user_id"))
         try:
             cho = [t["title"] for t in await asyncio.to_thread(self.store.waiting_on, str(task.get("id") or ""))]
         except Exception:
@@ -1832,6 +1971,7 @@ Return ONLY one line of JSON, no markdown:
         xin = [it for it in items if it.get("kind") == "capability"]
         ky_thuat = [it for it in items if it.get("kind") != "capability"]
         cid, _, root = chat_id.partition(_BUCKET_SEP)
+        root, _, who = root.partition(_BUCKET_SEP)
         for nhom, kieu in ((xin, "permission"), (ky_thuat, "technical")):
             if not nhom:
                 continue
@@ -1839,7 +1979,7 @@ Return ONLY one line of JSON, no markdown:
             try:
                 await self.deps.report(
                     cid, channel_context.strip_control_blocks("\n\n".join(parts)), quiet=(kieu == "technical"),
-                    **_report_extra(self.deps.report, root, "", "urgent" if kieu == "permission" else ""))
+                    **_report_extra(self.deps.report, root, "", "urgent" if kieu == "permission" else "", user=who))
             except Exception as e:
                 print(f"[kanban] báo gộp việc kẹt lỗi: {type(e).__name__}: {e}", file=sys.stderr)
 
@@ -1990,7 +2130,8 @@ Return ONLY one line of JSON, no markdown:
                     f"Type your answer in the box just below, or reply in chat (job id {tid}).")])),
                 **_report_extra(self.deps.report, task.get("brain_root"),
                                 f"ask:{tid}:{len((task.get('metadata') or {}).get('qa') or [])}:"
-                                f"{hashlib.sha1(hoi.encode('utf-8')).hexdigest()[:12]}"),
+                                f"{hashlib.sha1(hoi.encode('utf-8')).hexdigest()[:12]}",
+                                user=task.get("user_id")),
             )
         except Exception as e:
             print(f"[kanban] báo câu hỏi của việc {tid} lỗi: {type(e).__name__}: {e}", file=sys.stderr)
@@ -2000,50 +2141,42 @@ Return ONLY one line of JSON, no markdown:
         No reply box: the owner picks a button on the Tasks page (2026-11-08).
 
         Issue 1950: the old message named only the job, so the owner had to open the database to learn what failed.
-        It now carries the output files, the checker's remaining points (at most three) and the decision to make,
-        with a suggestion: after an automatic fix round already failed, a plain "fix it" mostly fails the same way,
-        so it suggests adding one line of instruction."""
+        2026-12-15: three short parts, the result with the number of points, the points in plain words (at most
+        three), how to answer, plus two tap buttons (Telegram and the web chat) that send the decision with the job's
+        id."""
         tid, title = str(task.get("id") or ""), str(task.get("title") or "")
         why = str(task.get("block_reason") or "").strip()
-        retried = int((task.get("metadata") or {}).get("acceptance_fixes") or 0) > 0
-        head = (localefmt.chu(f"🔎 Việc '{title}' đã tự sửa một lần nhưng máy tự kiểm vẫn chưa qua.",
-                              f"🔎 Job '{title}' fixed itself once but the automatic check still does not pass.")
-                if retried else
-                localefmt.chu(f"🔎 Việc '{title}' chạy xong nhưng máy tự kiểm chưa qua.",
-                              f"🔎 Job '{title}' finished but the automatic check does not pass."))
-        points = acceptance_points(why)
-        if points:
-            reason = localefmt.chu("Chỗ chưa đạt:", "What is missing:") + "\n" + "\n".join(f"- {x}" for x in points)
-        else:
-            reason = localefmt.chu("Chỗ chưa đạt: không rõ", "What is missing: unknown")
-        files = [str(a.get("path") or "") for a in (task.get("artifacts") or [])
-                 if isinstance(a, dict) and a.get("path")][:ACCEPTANCE_FILES_SHOWN]
-        output = (localefmt.chu("Kết quả nằm ở: ", "Output: ") + ", ".join(f"`{f}`" for f in files)) if files else ""
-        ask = localefmt.chu("Bạn cần quyết: kết quả hiện tại đã dùng được chưa?",
-                            "Your call: is the current result good enough to use?")
-        hint = (localefmt.chu(
-            "Gợi ý: máy đã tự sửa một lần mà vẫn trượt, nên trả về y nguyên thường trượt lại. Nếu những chỗ trên "
-            "không quan trọng với bạn thì chấp nhận; nếu quan trọng thì sửa lại kèm một câu nói rõ phải làm gì.",
-            "Suggestion: it already failed one automatic fix, so sending it back unchanged usually fails again. If "
-            "the points above do not matter to you, accept it; if they do, send it back with one line saying what "
-            "to do.") if retried else "")
-        how = localefmt.chu(
-            f"Nhắn ngay đây \"chấp nhận\" nếu kết quả đã dùng được, hoặc \"sửa lại\" (có thể kèm chỉ dẫn) để trả về "
-            f"cho người làm (mã việc {tid}). Hoặc bấm nút ở trang Nhiệm vụ.",
-            f"Reply here \"accept\" if the result is good enough, or \"fix it\" (optionally with an instruction) to "
-            f"send it back (job id {tid}). Or press the buttons on the Tasks page.")
-        full = [head, reason, output, ask, hint, how]
-        short = [head, reason[:300], output[:200], ask, how]
+        meta = task.get("metadata") or {}
+        stored = [p for p in (meta.get(ACCEPTANCE_POINTS_KEY) or []) if isinstance(p, dict) and p.get("text")]
+        points = [str(p["text"]) for p in stored][:ACCEPTANCE_POINTS_SHOWN] or acceptance_points(why)
+        n = len(stored) or len(points)
+        head = (localefmt.chu(f"🔎 Xong nhưng còn {n} chỗ chưa đạt: {title}",
+                              f"🔎 Done, but {n} point{'s' if n != 1 else ''} not met: {title}")
+                if n else
+                localefmt.chu(f"🔎 Xong nhưng chưa đạt: {title}", f"🔎 Done, but the check did not pass: {title}"))
+        reason = "\n".join(f"• {x}" for x in points)
+        if n > len(points):
+            reason += "\n" + localefmt.chu(f"• và {n - len(points)} chỗ khác", f"• and {n - len(points)} more")
+        how = localefmt.chu("Trả lời \"dùng luôn\", hoặc \"làm lại: cần sửa gì\".",
+                            "Reply \"use it\", or \"run again: what to fix\".")
+        # 2026-12-15: three parts (what happened, what is missing, how to decide) instead of six, and two tap buttons.
+        # The files, the job id and the fix-round hint were noise on a phone; the job id rides in the buttons.
+        btns = acceptance_reply_buttons(task)
+        card = "<!-- JAVIS_CARD: " + json.dumps({"type": "buttons", "buttons": btns}, ensure_ascii=False) + " -->"
+        full = [head, reason, how]
         try:
             await self.deps.report(
                 task.get("chat_id", ""),
                 channel_context.strip_control_blocks("\n\n".join(x for x in full if x)),
                 quiet=False,
-                ngan=channel_context.strip_control_blocks("\n\n".join(x for x in short if x)),
+                ngan=channel_context.strip_control_blocks("\n\n".join(x for x in full if x)),
                 viec={"kind": "task", "status": "kiem", "title": title, "id": tid},
-                web=channel_context.strip_control_blocks("\n\n".join(x for x in full[1:] if x)),
+                # The job card in the web chat already names the job; the buttons go to Telegram and the web chat.
+                web=channel_context.strip_control_blocks("\n\n".join(x for x in (reason, how) if x)),
+                **_report_buttons(self.deps.report, card),
                 **_report_extra(self.deps.report, task.get("brain_root"),
-                                f"acceptance:{tid}:{task.get('updated_at') or ''}", "urgent"),
+                                f"acceptance:{tid}:{task.get('updated_at') or ''}", "urgent",
+                                user=task.get("user_id")),
             )
         except Exception as e:
             print(f"[kanban] báo nghiệm thu trượt của việc {tid} lỗi: {type(e).__name__}: {e}", file=sys.stderr)
@@ -2143,6 +2276,13 @@ Return ONLY one line of JSON, no markdown:
             parts = [dau] + ([ket_qua] if ket_qua else [])
             parts_ngan = [dau] + ([ket_qua[:240].strip()] if ket_qua else [])
             con_lai = clean_lines((task.get("metadata") or {}).get(HANDOFF))
+            notes = clean_lines((task.get("metadata") or {}).get(ACCEPTANCE_NOTES_KEY), ACCEPTANCE_POINTS_MAX)
+            if notes:
+                # 2026-12-15: the check found only small slips and let the job through; they are told, not hidden.
+                nho = localefmt.chu("Lưu ý nhỏ (không ảnh hưởng kết quả):",
+                                    "Small notes (the result is fine to use):") + "\n" + "\n".join("- " + x for x in notes)
+                parts.append(nho)
+                parts_ngan.append(nho[:400])
             if con_lai:
                 # 2026-11-21: steps only the owner can do, set aside instead of failing the job over them.
                 de_lai = localefmt.chu("Để lại cho bạn:", "Left for you:") + "\n" + "\n".join("- " + x for x in con_lai)
@@ -2175,7 +2315,8 @@ Return ONLY one line of JSON, no markdown:
                 **_report_buttons(self.deps.report, "\n\n".join(parts)),
                 **_report_extra(self.deps.report, task.get("brain_root"),
                                 f"task:{task.get('id', '')}:{status}:{task.get('current_run_id') or task.get('updated_at') or ''}",
-                                "urgent" if status in ("review", "blocked") else ""),
+                                "urgent" if status in ("review", "blocked") else "",
+                                user=task.get("user_id")),
             )
         except Exception as e:
             # KHÔNG nuốt im: đây là đường DUY NHẤT để kết quả việc nền quay về với người dùng,
@@ -2397,11 +2538,13 @@ Return ONLY one line of JSON, no markdown:
         async def run():
             try:
                 full = await asyncio.to_thread(self.store.get_task, task_id) or task
-                passed, why, how = await self._check_acceptance(full, str(full.get("result") or ""))
+                verdict = await self._check_acceptance(full, str(full.get("result") or ""))
+                passed, why, how = verdict
                 state = ("ai" if passed else "failed") if how == "ai" else (
                     "failed" if not passed else "unverified")
                 await asyncio.to_thread(self.store.set_acceptance, task_id, state, why,
-                                        handoff=why.splitlines() if passed and why else None)
+                                        handoff=why.splitlines() if passed and why else None,
+                                        meta=_keep_verdict({}, verdict, every=True))
             except Exception as e:   # noqa: BLE001
                 print(f"[kanban] kiểm lại {task_id} lỗi: {type(e).__name__}: {e}", file=sys.stderr)
                 await asyncio.to_thread(self.store.set_acceptance, task_id, "unverified")
@@ -2655,7 +2798,7 @@ Return ONLY one line of JSON, no markdown:
             def _scan():
                 root = self._ensure(brain)
                 self._housekeep(root, active)
-                return self.store.next_candidate(root)
+                return self.store.next_candidate(root, allow=_scan_gate())
             candidate = await asyncio.to_thread(_scan)
             if not candidate:
                 return {"ok": True, "started": False, "note": localefmt.chu("không có task sẵn sàng", "no task is ready")}
@@ -2670,6 +2813,12 @@ Return ONLY one line of JSON, no markdown:
             task = await asyncio.to_thread(self.store.get_task, id)
             if not task or task.get("brain_root") != root:
                 return {"ok": False, "error": localefmt.chu("Không tìm thấy việc", "Job not found")}
+            if not await asyncio.to_thread(_account_may_run, task.get("user_id")):
+                return {"ok": False, "started": False, "id": id, "error": localefmt.chu(
+                    "Việc này của một tài khoản đang tạm dừng (bị khoá, đã xoá hoặc chưa bật quản lý người dùng), "
+                    "nên nằm chờ trong hàng",
+                    "This job belongs to an account that is on hold (locked, removed, or user management is off), "
+                    "so it waits in the queue")}
             if task.get("status") not in ("triage", "ready"):
                 if not await asyncio.to_thread(self.store.move, id, "ready", "operator run"):
                     return {"ok": False, "error": localefmt.chu("task đang chạy", "task is running")}
