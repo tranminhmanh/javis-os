@@ -8,6 +8,47 @@ English entries start at 0.66.0. Every earlier release is described in the Vietn
 
 Format: each release is a `## [x.y.z] - date` block, with changes grouped under `### Added / Fixed / Improved / Security`.
 
+## [0.746.0] - 2026-12-15
+### Added
+- Before updating, Javis checks every installed pack and plugin against the version it is about to install. A pack whose stated range leaves the new version out, or a plugin built for a plugin API number the new core dropped, is named, and the owner chooses: update anyway, or wait for a new version of it. With nothing in the way the update runs as before.
+- The plugin API now has a supported range (`OLDEST` to `VERSION`), so a later core can drop an old number and old plugins are flagged ahead of time.
+
+## [0.745.0] - 2026-12-15
+### Added
+- Every model call in the usage ledger now records the person (the owner or which account), the brain, the conversation and the channel. Background work (reminders, loops, webhook workflows) and channel, chatbot, team and pulse turns record the brain they ran in. This is the base for splitting usage by person and by brain later.
+### Fixed
+- The owner's Grok Build and Antigravity chats never wrote any usage, so the usage page was missing those two engines entirely. Every turn is recorded now.
+- Grok Build reports a turn's tokens twice (a `usage` line, then again on `end`), so Grok turns on outside channels and in accounts' chats were counted double. Each turn now counts once.
+
+## [0.744.0] - 2026-12-15
+### Added
+- Each account other than the owner keeps its own choices: menu order, voice, default brain and main model, read and changed through `GET /me/prefs` and `POST /me/prefs`. The owner's choices stay on the Settings and Models pages.
+- A new chat of an account opens on its own default brain and runs on the model it picked. Voice notes in its turns use its own voice.
+### Security
+- A stored brain or model is only a wish, checked again on every turn: only a brain the account may open, only a model connected on this install and granted by the owner (its turns spend the owner's key or plan). A grant taken back, a key removed or a card signed out falls back to the install's choice. Removing an account removes its choices.
+- A choices file that cannot be read is never overwritten, so other accounts' choices are not lost.
+
+## [0.743.1] - 2026-12-15
+### Security
+- The owner's Zalo bot no longer sends background results to a chat outside its allowed list while the list is empty, the same as the Telegram bot.
+### Fixed
+- A stranger who keeps messaging the Telegram bot (even after the owner presses Skip) rings the bell once a day, instead of once for every new code.
+- The Zalo bot docs no longer say an empty Telegram list lets anyone in.
+
+## [0.743.0] - 2026-12-15
+### Security
+- The owner's Telegram bot now answers only the chats in its allowed Chat ID list. An empty list means nobody can use it yet. Before, an empty list let anyone who found the bot use Javis with the owner's full rights (shell, files, MCP).
+- Javis also no longer sends background messages to a Telegram chat outside the list while the list is empty.
+### Improved
+- No Chat ID lookup needed: a stranger who messages the bot gets a pairing code and shows up on the Telegram tab of the Channels page with their name and code, for the owner to Allow or Skip. The bell rings when someone new is waiting. A machine running with an empty list gets a notice explaining the switch.
+
+## [0.742.0] - 2026-12-15
+### Security
+- **Files sent in chat are now kept apart for each person.** Every account besides the owner has its own part of
+- **Uploads of other accounts are capped.** At most 25MB a file and 200MB a person over the last few days, so nobody
+### Improved
+- **An account that is granted it can send files in its own chat.** Javis reads such a file in that person's own
+
 ## [0.741.0] - 2026-12-15
 ### Security
 - An account other than the owner now only reads a brain it was granted. Writing is a grant of its own from user management (for example for an admin, or for a person's own brain), asked again at every write so taking it back holds at once.

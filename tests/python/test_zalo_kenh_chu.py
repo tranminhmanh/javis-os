@@ -6,9 +6,8 @@ Không cần pytest, KHÔNG chạm mạng.
 
 Hai chỗ đáng canh nhất, cả hai đều là chỗ chép nguyên nết Telegram sang sẽ SAI:
 
-  1. **Danh sách rỗng = CHƯA AI được phép**, không phải "ai cũng được". Bên Telegram ô trống
-     nghĩa là mở cho tất cả, và tài liệu đi kèm một câu dặn đừng để trống - vì bên đó user tự
-     tra được id của mình bằng @userinfobot rồi điền TRƯỚC khi bật. Zalo không có công cụ đó,
+  1. **Danh sách rỗng = CHƯA AI được phép**, không phải "ai cũng được" (bot Telegram của chủ
+     cũng vậy từ 15/12/2026, xem test_telegram_listed_only.py). Zalo không có @userinfobot,
      nên luồng đúng là bật bot với ô TRỐNG rồi tự nhắn cho nó. Nếu ô trống lại mở cho tất cả
      thì chính cái luồng giao diện đang hướng dẫn sẽ tạo ra một con bot ai nhắn cũng chạm được
      vào brain của chủ.
@@ -195,6 +194,21 @@ _MAIN = (Path(SERVER) / "main.py").read_text(encoding="utf-8")
 _khoi_zalo = _MAIN[_MAIN.index("# Kênh Zalo Bot của CHỦ"):_MAIN.index("def restart_telegram():")]
 check("khối Zalo không có em dash (luật CLAUDE.md)", "—" not in _khoi_zalo)
 check("khối Zalo thật sự là phần mới, không rỗng", len(_khoi_zalo) > 3000, len(_khoi_zalo))
+
+# Background sends: an empty list reaches nobody, like the turns (2026-12-15). Before, an empty Zalo list let a
+# result go to any chat id it was handed.
+import httpx  # noqa: E402
+dat_cau_hinh(enabled=True, token="t", chat_id="")
+_da_goi = []
+_client_that = httpx.AsyncClient
+httpx.AsyncClient = lambda *a, **kw: _da_goi.append(1) or _client_that(
+    transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"ok": True})))
+try:
+    ok, ly_do = asyncio.run(_that_send("6ede9afa66b88fe6d6a9", "kết quả"))
+finally:
+    httpx.AsyncClient = _client_that
+check("danh sách RỖNG thì việc nền không gửi tới chat lạ", not ok and _da_goi == [], (ok, ly_do, _da_goi))
+main.cfgmod.read_settings = _read_that
 
 
 print()

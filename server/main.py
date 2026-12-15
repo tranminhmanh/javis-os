@@ -178,6 +178,7 @@ import share_store    # link CHIA SẺ CÔNG KHAI của một file trong brain (
 import share_stats    # view counter of those public links
 import share_render   # dựng trang xem cho link chia sẻ (markdown -> html, khung trang)
 import local_open     # open a file outside the brain with the owner's own app (chat links)
+import update_check  # C2: packs and plugins a new core would not load
 import usage_store   # đếm token/chi phí Javis tự đo (đa nhà cung cấp)
 import usage_index   # dashboard token: index log thô Claude+Codex + query summary/insights
 import usage_parsers as up_parsers   # bảng giá + khớp model, dùng chung với indexer
@@ -189,6 +190,7 @@ import accounts          # the accounts of this install besides the owner's
 import brain_scope       # records a folder outside the brain list being used as a brain
 import access            # the one question "may this account do this", and the class of every route
 import member_chat       # the confined chat of a signed-in account that is not the owner
+import user_prefs        # each account's own menu order, voice, default brain and main model (2026-12-15)
 import capability_registry   # Phase 2: registry dẫn xuất, không phải nguồn sự thật
 import capability_resolver   # Phase 3: resolver deterministic chỉ chạy shadow
 import context_compiler      # Phase 4: capsule + quota preflight + quality gate shadow
@@ -238,6 +240,7 @@ import chatbot_runtime   # bộ giám sát Bot chuyên trách (mỗi bot một p
 import agent_avatar
 import avatar_upload   # ảnh đại diện tự tải lên của trợ lý và nhóm (0.176.0)
 import chat_delete_files   # the files sent in a chat are deleted with it (2026-12-05)
+import staging_area        # each account has its own part of the chat upload area (A2, 2026-12-15)
 import agent_tags   # tag của agent (0.100.0): nhiều tag, nhóm cũ thành một tag
 import cli_autoinstall   # trạng thái agy/grok do container Docker tự cài (0.85.1)
 import agent_assets      # tài liệu & link gắn vào MỘT trợ lý (lưu trong frontmatter agent)
@@ -484,6 +487,7 @@ async def _auth_guard(request: Request, call_next):
     Khi chạy public (0.0.0.0) lần đầu chưa có mật khẩu → vẫn chặn để ÉP tạo tài khoản trước
     (setup_required), tránh hở dashboard điều khiển Claude full quyền ra Internet."""
     renewed = ""
+    _upload_hold = None      # (account, bytes) held for an account's upload in flight, released below
     # Who is asking, for every route (identity.of(request)). Nobody until this guard has recognised a session, a token
     # or a local caller of an install with no sign-in; a route must never read "no principal" as the owner.
     identity.put(request, identity.NOBODY)
@@ -520,6 +524,25 @@ async def _auth_guard(request: Request, call_next):
             _need = access.request_class(app, request.method, path)
             if not access.allowed(_who, _need, kind="route", method=request.method.upper(), path=path):
                 return JSONResponse({"error": "forbidden", "blocked": "access", "need": _need}, status_code=403)
+            # A2 (2026-12-15): an account's upload is capped BEFORE its body is read (the multipart parser spools it
+            # to disk first): one file and the account's whole part of the upload area (staging_area.py).
+            # Uploads in flight are held against the total until the response is sent (staging_area.try_reserve), so
+            # many sent at once cannot each see the same free room. A Transfer-Encoding header is refused: some
+            # parsers frame the body by it and ignore Content-Length, so the declared size would not bind.
+            if path == "/upload" and request.method.upper() == "POST":
+                if request.headers.get("transfer-encoding"):
+                    _why = "length_required"
+                else:
+                    _used = await asyncio.to_thread(staging_area.used, STAGING, _who.user_id)
+                    _why = staging_area.size_refusal(request.headers.get("content-length"), _used)
+                    if not _why:
+                        _size = int(request.headers.get("content-length"))
+                        _why = staging_area.try_reserve(_who.user_id, _size, _used)
+                        if not _why:
+                            _upload_hold = (_who.user_id, _size)
+                if _why:
+                    return JSONResponse({"ok": False, "error": _upload_cap_text(_why), "blocked": _why},
+                                        status_code=411 if _why == "length_required" else 413)
         if not public and _session_user:
             try:
                 # "last active" in the device list of Account > Security
@@ -536,6 +559,8 @@ async def _auth_guard(request: Request, call_next):
         resp = await call_next(request)
     finally:
         identity.reset_connection(_who_token)
+        if _upload_hold:
+            staging_area.release(*_upload_hold)
     # Re-issue the 30-day cookie for a renewed session. Checked after call_next: this request may be /auth/logout,
     # which ends the session, and the cookie must not come back then.
     if renewed and cfgmod.valid_session(renewed):
@@ -1102,8 +1127,7 @@ def _project_team_attach(team, raw: str) -> list:
         return []
     brain = team.get("brain_id") or "brain"
     candidate = Path(text)
-    staging = Path(STAGING).resolve()
-    if candidate.is_absolute() and staging in candidate.resolve().parents:
+    if candidate.is_absolute() and staging_area.holds(STAGING, "", candidate):
         target = candidate.resolve()
     else:
         target = candidate.resolve() if candidate.is_absolute() else _safe_serve_path(brain, text)
@@ -1138,7 +1162,8 @@ def _project_attach_target(brain: str, raw: str):
     if candidate.is_absolute():
         target = candidate.resolve()
         if staging in target.parents:
-            if not target.is_file():
+            # Only the owner's own uploads (staging_area.py): an account's part of the upload area is not the owner's.
+            if not staging_area.holds(STAGING, "", target):
                 return None
             folder = Path(_resolve_subfolder(_brain_root(brain), *_THU_MUC_LOGIC["sources"]))
             same = folder / _sanitize_filename(target.name)
@@ -5727,7 +5752,7 @@ async def _cli_sub_doc(g, prompt, model):
     answer appeared only once the CLI had exited. `final` then only adds what the pieces did not
     carry (a warning the engine appends at the end), never the whole answer a second time."""
     yield {"type": "meta", "model": model}
-    streamed = ""
+    streamed, usage = "", None
     async for ev in g.query(prompt):
         et = ev.get("type")
         if et == "delta":
@@ -5748,10 +5773,15 @@ async def _cli_sub_doc(g, prompt, model):
                    "detail": tool_label.chi_tiet(ev), **turn_plan.fields(ev),
                    "content": f"⚙ {ev.get('name') or 'tool'}"}
         elif et == "usage":
-            yield {"type": "usage", "input": int(ev.get("input_tokens") or 0),
-                   "output": int(ev.get("output_tokens") or 0)}
+            usage = ev   # passed on once, after the turn: see below
         elif et == "error":
             yield {"type": "error", "content": str(ev.get("content") or localefmt.chu("lỗi không rõ", "unknown error"))}
+    # Grok reports a turn's numbers twice (a `usage` line, then the same numbers on `end`), and every caller records
+    # each usage event it gets: passing both on counted each Grok turn twice (E4a review, 2026-12-15). The last one
+    # covers the whole turn.
+    if usage:
+        yield {"type": "usage", "input": int(usage.get("input_tokens") or 0),
+               "output": int(usage.get("output_tokens") or 0)}
 
 
 # Tool NATIVE của Claude Code mà bot chuyên trách TUYỆT ĐỐI không được chạm, ở mọi mức quyền.
@@ -11206,37 +11236,87 @@ def _resolve_subfolder(root: str, name_regex: str, default_name: str) -> str:
     os.makedirs(dest, exist_ok=True)
     return dest
 
-async def _save_upload_stream(upload: UploadFile, dest: str, chunk: int = 1024 * 1024):
+async def _save_upload_stream(upload: UploadFile, dest: str, chunk: int = 1024 * 1024, limit: int = 0):
     """Ghi file upload xuống đĩa theo từng chunk 1MB - KHÔNG nạp cả file vào RAM và nhường
     event-loop giữa các chunk. Tránh worker treo khi file lớn → reverse proxy (Caddy/Hostinger)
-    reset kết nối, khiến client thấy 'lỗi mạng'."""
+    reset kết nối, khiến client thấy 'lỗi mạng'.
+
+    `limit` > 0: stop past that many bytes, delete what was written and raise ValueError (an account's upload, A2)."""
+    written = 0
     with open(dest, "wb") as f:
         while True:
             part = await upload.read(chunk)
             if not part:
                 break
+            written += len(part)
+            if limit and written > limit:
+                break
             f.write(part)
+    if limit and written > limit:
+        try:
+            os.unlink(dest)
+        except OSError:
+            pass
+        raise ValueError("file_too_large")
+
+
+def _upload_cap_text(why: str) -> str:
+    """The words for a refused upload of an account (staging_area.size_refusal)."""
+    mb = staging_area.ACCOUNT_FILE_MAX // (1024 * 1024)
+    total = staging_area.ACCOUNT_TOTAL_MAX // (1024 * 1024)
+    if why == "file_too_large":
+        return localefmt.chu(f"File quá lớn (tối đa {mb}MB)", f"File too large (at most {mb}MB)")
+    if why == "quota_full":
+        return localefmt.chu(f"Bạn đã gửi đủ {total}MB file trong mấy ngày qua. File cũ tự dọn sau vài ngày, thử lại sau nhé.",
+                             f"You have sent {total}MB of files in the last few days. Old files are cleared after a few "
+                             "days, try again later.")
+    return localefmt.chu("Không biết kích thước file", "The file size is unknown")
+
+
+def _staging_who(principal):
+    """The part of the upload area a caller uses (staging_area.py): "" for the owner, the account id for another
+    signed-in account, None for nobody."""
+    if principal.is_owner:
+        return ""
+    return principal.user_id if principal.known else None
 
 
 @app.post("/upload")
-async def upload(file: UploadFile = File(...), brain: str = Form("")):
+async def upload(request: Request, file: UploadFile = File(...), brain: str = Form("")):
     """Nhận file → stage tạm (chưa vào Sources). Bước /ingest-upload sẽ chuyển thành .md.
 
     Bọc TOÀN BỘ trong try/except: mọi lỗi (không tạo được thư mục staging, đĩa đầy,
     brain không ghi được...) trả JSON {ok:false, error} + in traceback ra log, KHÔNG để
     rơi thành HTTP 500 khó chẩn đoán. Frontend hiển thị "lỗi: <lý do>" thay vì "lỗi máy chủ (500)".
+
+    A2 (2026-12-15): each account uploads into its own part of the staging folder (staging_area.py); the owner's
+    part is the staging folder itself, as before. Only the owner is told the brain's Sources and Attachments
+    folders: saving a file there is the owner's step.
     """
     try:
-        os.makedirs(STAGING, exist_ok=True)
+        who = _staging_who(identity.of(request))
+        own = staging_area.area(STAGING, who) if who is not None else None
+        if own is None:
+            return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+        os.makedirs(own, exist_ok=True)
         raw = file.filename or ""
         if not raw or raw in ("blob", "image.png"):
             ext = os.path.splitext(raw)[1] or ".png"
             raw = f"paste-{int(time.time())}{ext}"
         name = _sanitize_filename(raw)
-        staged = _unique_path(str(STAGING), name)
-        await _save_upload_stream(file, staged)
+        staged = _unique_path(str(own), name)
+        try:
+            await _save_upload_stream(file, staged, limit=staging_area.ACCOUNT_FILE_MAX if who else 0)
+        except ValueError:
+            return JSONResponse({"ok": False, "error": _upload_cap_text("file_too_large"), "blocked": "file_too_large"},
+                                status_code=413)
         ext = os.path.splitext(staged)[1].lower()
         kind = "image" if ext in IMG_EXTS else "file"
+        if who:
+            return {"ok": True, "staged": staged, "name": os.path.basename(staged),
+                    "kind": kind, "size": os.path.getsize(staged),
+                    "url": "/upload/raw?name=" + urlquote(os.path.basename(staged)),
+                    "sources": "", "attachments": ""}
         root = _brain_root(brain)
         sources = _resolve_subfolder(root, r"^(\d+\s*[-_.]\s*)?sources$", "Sources")
         attachments = _resolve_subfolder(root, r"^(\d+\s*[-_.]\s*)?attachments$", "Attachments")
@@ -11250,16 +11330,21 @@ async def upload(file: UploadFile = File(...), brain: str = Form("")):
         return {"ok": False, "error": localefmt.chu(f"Không lưu được file tạm: {e}", f"Could not save the temporary file: {e}")}
 
 
-def _duong_staging(name: str) -> Path:
+def _duong_staging(name: str, who: str = "") -> Path:
     """Tên file trong staging -> đường tuyệt đối. ValueError nếu tên không hợp lệ.
 
     Chỉ nhận TÊN, không nhận đường dẫn: mọi dấu phân cách đều bị chặn thẳng, rồi vẫn resolve
     và kiểm lại là còn nằm trong STAGING. Hai lớp vì lớp đầu là luật chuỗi (dễ sót một cách
-    viết lạ) còn lớp sau là sự thật của hệ thống tệp (symlink, "..", tên Windows)."""
+    viết lạ) còn lớp sau là sự thật của hệ thống tệp (symlink, "..", tên Windows).
+
+    `who` picks the caller's own part of the staging folder (staging_area.py): a name is only ever looked up there."""
     ten = str(name or "").strip()
     if not ten or ten in (".", "..") or "/" in ten or "\\" in ten or "\x00" in ten:
         raise ValueError(localefmt.chu("Tên file không hợp lệ", "Invalid file name"))
-    goc = Path(STAGING).resolve()
+    own = staging_area.area(STAGING, who)
+    if own is None:
+        raise ValueError(localefmt.chu("Tên file không hợp lệ", "Invalid file name"))
+    goc = own.resolve()
     f = (goc / ten).resolve()
     if f.parent != goc:      # symlink trỏ ra ngoài cũng rơi vào đây (resolve đã đi theo nó)
         raise ValueError(localefmt.chu("Tên file không hợp lệ", "Invalid file name"))
@@ -11267,7 +11352,7 @@ def _duong_staging(name: str) -> Path:
 
 
 @app.get("/upload/raw")
-async def upload_raw(name: str = Query(...), dl: int = Query(0)):
+async def upload_raw(request: Request, name: str = Query(...), dl: int = Query(0)):
     """Phục vụ lại file VỪA DÁN / TẢI LÊN khung chat, đọc thẳng từ thư mục stage tạm.
 
     Vì sao cần (chủ repo báo 01/09): bong bóng tin của người dùng hiện ảnh bằng
@@ -11280,8 +11365,11 @@ async def upload_raw(name: str = Query(...), dl: int = Query(0)):
     `staging_days` (mặc định 3 ngày). Lúc đó đường này trả 404 - đúng ý đồ, và dashboard vẽ
     khung "ảnh không còn xem lại được" thay cho một ô ảnh vỡ không ai hiểu.
     """
+    who = _staging_who(identity.of(request))
+    if who is None:
+        return JSONResponse({"error": "forbidden"}, status_code=403)
     try:
-        f = _duong_staging(name)
+        f = _duong_staging(name, who)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     if not f.is_file():
@@ -17699,7 +17787,7 @@ async def _tg_send_to(chat_id, text) -> tuple:
         return False, "Bot Telegram chưa bật"
     cid = str(chat_id or "").strip()
     # 0.186.0: only the named chat. An empty or unlisted one used to fan out to every allowed id.
-    targets = [cid] if (cid and (not ids or cid in ids)) else []
+    targets = [cid] if (cid and cid in ids) else []   # 2026-12-15: an empty list allows nobody here either
     if not targets:
         return False, "Chưa có chat_id đích" if not cid else "Chat này không nằm trong danh sách được phép"
     import httpx
@@ -17895,7 +17983,7 @@ async def _zalo_send_to(chat_id, text) -> tuple:
         return False, "Bot Zalo chưa bật"
     cid = str(chat_id or "").strip()
     # 0.186.0: only the named chat. An empty or unlisted one used to fan out to every allowed id.
-    targets = [cid] if (cid and (not ids or cid in ids)) else []
+    targets = [cid] if (cid and cid in ids) else []   # 2026-12-15: an empty list allows nobody here either
     if not targets:
         return False, "Chưa có chat_id đích" if not cid else "Chat này không nằm trong danh sách được phép"
     import httpx
@@ -18848,7 +18936,9 @@ async def _webhook_run_workflow(brain, slug, prompt, level):
     if turn_context.current() is None:
         # A webhook runs as a background job, never as the owner's chat (owner-only tools such as the Mine tab read the
         # turn to tell them apart, 29/11/2026). Same as reminders._run_task for the webhook "task" action.
-        tok = turn_context.bind(turn_context.make("background"))
+        _turn = turn_context.make("background")
+        _turn["brain"] = str(brain or "")   # E4a: usage lines name the brain the work ran in
+        tok = turn_context.bind(_turn)
         try:
             return await _webhook_run_workflow(brain, slug, prompt, level)
         finally:
@@ -21136,14 +21226,74 @@ async def _watchtower_update(token: str, started_at: str):
                              "finished_at": _dt.datetime.now().isoformat(timespec="seconds")})
 
 
+def _update_brain_roots() -> list:
+    """Every brain folder, for the plugins kept inside a brain (update_check). The default brain first."""
+    roots = [str(_default_brain_dir())]
+    try:
+        for p in sorted(Path(BRAINS_DIR).iterdir()):
+            if p.is_dir() and not p.name.startswith(".") and str(p) not in roots:
+                roots.append(str(p))
+    except OSError:
+        pass
+    return roots
+
+
+async def _update_conflicts(target: str) -> dict:
+    """What the release `target` would stop loading (update_check.conflicts), with that release's plugin_api.py read
+    from where releases live. A copy that cannot be read checks the packs only."""
+    source = None
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=8) as client:
+            r = await client.get(f"{RELEASE_RAW}/server/plugin_api.py")
+            if r.status_code == 200:
+                source = r.text
+    except Exception as e:  # noqa: BLE001
+        print(f"[update check] plugin_api.py of {target}: {type(e).__name__}: {e}", file=sys.stderr)
+    roots = await asyncio.to_thread(_update_brain_roots)
+    return await asyncio.to_thread(update_check.conflicts, target, source, roots, localefmt.ngon_ngu_giao_dien())
+
+
+async def _update_conflict_refusal(accept_packs, cur, latest):
+    """The 409 that stops an update a pack or plugin would not survive, or None. Asked last, right before the update
+    really starts, so an owner who says "update anyway" is not then refused for another reason."""
+    if accept_packs or not latest or not _ver_newer(latest, cur):
+        return None
+    found = await _update_conflicts(latest)
+    if not found["items"]:
+        return None
+    _write_update_state({"phase": "idle"})   # nhả claim: the owner decides, nothing ran
+    return JSONResponse({"ok": False, "packs_conflict": found["items"], "current": cur, "latest": latest,
+                         "error": _update_conflict_text(found["items"])}, status_code=409)
+
+
+def _update_conflict_text(items: list) -> str:
+    """The owner's warning: which packs and plugins the new core would not load."""
+    names = ", ".join(i.get("name") or i.get("id") or "?" for i in items[:8]) + (" ..." if len(items) > 8 else "")
+    return localefmt.chu(
+        f"Bản mới không chạy được với {len(items)} gói hoặc plugin đang cài: {names}. Cập nhật vẫn thì những thứ này "
+        "tạm ngừng cho tới khi chúng có bản mới. Chờ thì Javis giữ nguyên như bây giờ.",
+        f"The new version cannot run {len(items)} installed pack(s) or plugin(s): {names}. Updating anyway pauses "
+        "them until they get a new version. Waiting keeps Javis as it is now.")
+
+
 @app.post("/update")
-async def do_update():
+async def do_update(request: Request):
     """Cập nhật lên bản mới nhất. Git checkout (windows/native) → spawn updater.py TÁCH RỜI
-    (stop/pull/pip/start/health/rollback). Docker → Watchtower nếu có, không thì hướng dẫn Redeploy."""
-    return await _update_core()
+    (stop/pull/pip/start/health/rollback). Docker → Watchtower nếu có, không thì hướng dẫn Redeploy.
+    C2 (2026-12-15): a pack or plugin the new core would not load stops the update with a warning
+    (`packs_conflict`), and the owner decides: the page sends again with {"accept_packs": true} to update anyway."""
+    accept = False
+    try:
+        raw = await _read_capped_body(request, 4096)
+        body = json.loads(raw) if raw else {}
+        accept = isinstance(body, dict) and body.get("accept_packs") is True
+    except (ValueError, UnicodeDecodeError):
+        accept = False
+    return await _update_core(accept_packs=accept)
 
 
-async def _update_core():
+async def _update_core(accept_packs: bool = False):
     """The body of POST /update, which only the Update button calls: nothing in Javis starts an update by itself
     (owner, 23/11/2026). Returns a dict, or a JSONResponse when it refuses."""
     import sys as _sys
@@ -21205,6 +21355,9 @@ async def _update_core():
                     f"đóng gói theo đợt, thường xong trong ngày). Thử lại sau.",
                     f"v{latest} is released and its Docker image is still being built (images are built in "
                     f"batches, usually within the day). Try again later.")}, status_code=409)
+        refused = await _update_conflict_refusal(accept_packs, cur, latest)
+        if refused is not None:
+            return refused
         token = os.getenv("WATCHTOWER_TOKEN", "")
         started_at = now()
         _write_update_state({"phase": "restarting", "old_version": cur, "target_version": latest,
@@ -21228,6 +21381,9 @@ async def _update_core():
                 "The install folder is not a git checkout, so it cannot update itself. Reinstall with "
                 "'git clone' or update manually."),
             "manual": "./update.sh"}, status_code=400)
+    refused = await _update_conflict_refusal(accept_packs, cur, latest)
+    if refused is not None:
+        return refused
     old_sha = _git_head(root)
     _write_update_state({"phase": "preparing", "old_version": cur, "old_sha": old_sha,
                          "target_version": latest, "result": None, "error": None, "stashed": False,
@@ -24027,6 +24183,53 @@ def _member_brain(user_id, brain) -> tuple:
     return ("", why) if why else (root, "")
 
 
+def _member_default_brain(user_id) -> str:
+    """The brain a NEW chat of this account opens on: its own default (user_prefs) while it may still open it, else
+    the install's ("brain"). A grant taken back makes the choice fall away quietly; it never opens anything."""
+    want = str(user_prefs.get(user_id).get("default_brain") or "").strip()
+    if not want:
+        return "brain"
+    root, why = _member_brain(user_id, want)
+    return want if root and not why else "brain"
+
+
+def _member_model_refusal(user_id, settings, prov, model="") -> str:
+    """Why an account may not run on `prov` (and `model`) as its own main model, "" when it may:
+    - a known engine with a confined path for accounts (member_chat.engine_refusal), and for an API engine a key;
+    - signed in on this install (`_routing_connected_ids`: a plan card whose binary is missing does not count);
+    - granted by the owner (access.model_allowed): a turn on it spends the owner's key or personal plan."""
+    mcfg = (settings or {}).get("model") or {}
+    d = _provider_def(prov)
+    if not d:
+        return localefmt.chu("Không có bộ não này.", "There is no such model.")
+    why = member_chat.engine_refusal(prov, d.get("kind", "cli"), _provider_key(mcfg, d))
+    if why:
+        return why
+    if prov not in _routing_connected_ids(settings or {}):
+        return localefmt.chu("Bộ não này chưa được kết nối trên máy. Nhờ chủ máy kiểm tra trang Models.",
+                             "This model is not connected on this install. Ask the owner to check the Models page.")
+    if not access.model_allowed(user_id, prov, model):
+        return localefmt.chu("Tài khoản này chưa được cấp bộ não này. Nhờ chủ máy cấp quyền ở phần quản lý người dùng.",
+                             "This model is not granted to your account. Ask the owner to grant it in user management.")
+    return ""
+
+
+def _member_model_cfg(user_id, settings) -> dict:
+    """The model settings an account's turn runs on: the install's, with MAIN replaced by the account's own choice
+    while that choice can still run here and is still granted. Checked on every turn, so a key removed, a card signed
+    out or a grant taken back later falls back to the install's choice; a card resting for now does too."""
+    mcfg = (settings or {}).get("model") or {}
+    pick = user_prefs.get(user_id).get("main_model") or {}
+    prov = str(pick.get("provider") or "")
+    if not prov:
+        return mcfg
+    model = str(pick.get("model") or "")
+    if _member_model_refusal(user_id, settings, prov, model) or not _route_ready(mcfg, prov):
+        return mcfg
+    model = model or model_routing.profile(mcfg, prov).get("model") or ""
+    return {**mcfg, "main": {"provider": prov, "model": model}}
+
+
 def _member_brain_name(root) -> str:
     """The name the provider is asked about for the brain of an account's turn (member_chat.brain_name), the same
     name its opening was granted under. "" when it has none: then nothing is written there."""
@@ -24039,6 +24242,16 @@ def _member_brain_name(root) -> str:
         return member_chat.brain_name(root, BRAINS_DIR, default=is_default)
     except Exception:  # noqa: BLE001
         return ""
+
+
+def _usage_brain_label(raw) -> str:
+    """The name a usage line gives the brain of a turn (E4a): its entry in the brain list, the same name grants use,
+    else the folder's own name. `raw` is what the turn was stamped with: a path or the "brain" shorthand."""
+    root = _brain_root(str(raw or ""))
+    return _member_brain_name(root) or Path(str(root)).name
+
+
+usage_store.BRAIN_LABEL = _usage_brain_label
 
 
 def _member_stream(prov, api_key, api_model, messages, reasoning, tools, route, root, tag):
@@ -24174,11 +24387,15 @@ async def _member_message(principal, payload, reply) -> None:
     if sid_in in _MEMBER_RUNNING or sum(1 for e in _MEMBER_RUNNING.values()
                                         if e["user"] == uid) >= member_chat.MAX_RUNNING:
         return await refuse(sid_in, member_chat.busy())
-    # The chat's own brain wins over the brain picked on screen, as in the owner's chat.
-    root, why = _member_brain(uid, (row or {}).get("brain") or payload.get("brain") or "brain")
+    # The chat's own brain wins over the brain picked on screen, as in the owner's chat. A NEW chat on the default
+    # ("brain", what the picker sends when left alone) opens on the account's own default brain (user_prefs).
+    want = (row or {}).get("brain") or payload.get("brain") or "brain"
+    if not row and want == "brain":
+        want = await asyncio.to_thread(_member_default_brain, uid)
+    root, why = _member_brain(uid, want)
     if why:
         return await refuse(sid_in, why)
-    mcfg = cfgmod.read_settings().get("model", {})
+    mcfg = await asyncio.to_thread(_member_model_cfg, uid, cfgmod.read_settings())
     prov, kind, api_key, api_model = _chat_provider(mcfg)
     why = member_chat.engine_refusal(prov, kind, api_key)
     if why:
@@ -24206,6 +24423,50 @@ async def _member_message(principal, payload, reply) -> None:
                                               api_model, mcfg))
     _MEMBER_RUNNING[conv_sid]["task"] = task
     task.add_done_callback(lambda _t, sid=conv_sid: _MEMBER_RUNNING.pop(sid, None))
+
+
+@app.get("/me/prefs")
+async def me_prefs(request: Request):
+    """The signed-in account's own choices (user_prefs.py). The owner's live in Settings, so the owner gets none."""
+    who = identity.of(request)
+    if who.is_owner:
+        return {"owner": True, "prefs": {}}
+    return {"owner": False, "prefs": await asyncio.to_thread(user_prefs.get, who.user_id)}
+
+
+@app.post("/me/prefs")
+async def me_prefs_set(request: Request):
+    """Change the signed-in account's own choices. A brain must be one it may open, a model one an account may run on
+    here; both are checked again on every turn. A key sent as null is cleared."""
+    who = identity.of(request)
+    if who.is_owner or not who.known:
+        return JSONResponse({"ok": False, "error": localefmt.chu(
+            "Lựa chọn của chủ máy nằm ở trang Cài đặt và Models.",
+            "The owner's choices live on the Settings and Models pages.")}, status_code=400)
+    raw = await _read_capped_body(request, 16 * 1024)
+    try:
+        patch = json.loads(raw or b"{}") if raw is not None else None
+        if patch is None:
+            raise user_prefs.PrefsError("too large")
+        changes = user_prefs.clean(patch)
+    except (ValueError, UnicodeDecodeError) as e:
+        return JSONResponse({"ok": False, "error": str(e)[:200]}, status_code=400)
+    uid = who.user_id
+    if changes.get("default_brain"):
+        _root, why = await asyncio.to_thread(_member_brain, uid, changes["default_brain"])
+        if why:
+            return JSONResponse({"ok": False, "error": why}, status_code=400)
+    if changes.get("main_model"):
+        pick = changes["main_model"]
+        why = await asyncio.to_thread(_member_model_refusal, uid, cfgmod.read_settings(), pick["provider"],
+                                      pick["model"])
+        if why:
+            return JSONResponse({"ok": False, "error": why}, status_code=400)
+    try:
+        prefs = await asyncio.to_thread(user_prefs.update, uid, changes)
+    except user_prefs.PrefsError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    return {"ok": True, "prefs": prefs}
 
 
 async def _member_chat_socket(ws, principal) -> None:
@@ -24828,6 +25089,7 @@ async def _chat_socket(ws):
                          {"role": "user", "content": _k_prompt}],
                         provider="grok-cli", model=actual_model or "")
                     _k_loi = False
+                    _k_usage = None
                     async for ev in kcli.query(_k_prompt):
                         et = ev.get("type")
                         if et == "tool_call":
@@ -24847,10 +25109,18 @@ async def _chat_socket(ws):
                             # Token VÀO của lượt là dấu hiệu DUY NHẤT để biết mạch đã phình tới
                             # đâu (CLI tự quản mạch, Javis không nhìn vào được).
                             await asyncio.to_thread(store.set_last_input_tokens, conv_sid, int(ev.get("input_tokens") or 0))
+                            _k_usage = ev   # recorded once after the turn, see below
                         elif et == "error":
                             _k_loi = True
                             await ws.send_text(_limit_frame(
                                 ev.get("content") or "", "grok-cli", actual_model or ""))
+                    if _k_usage:
+                        # E4a (2026-12-15): this lane never wrote the usage ledger. Grok reports the turn's numbers
+                        # twice (a `usage` line, then the same numbers on `end`), so only the last one is recorded.
+                        # Known gap: when a silent `streaming-json` run is retried as `json` (grok_cli.py), the first
+                        # run's tokens are dropped. Rare, and far smaller than counting every turn twice.
+                        usage_store.record("grok-cli", actual_model or "?", int(_k_usage.get("input_tokens") or 0),
+                                           int(_k_usage.get("output_tokens") or 0))
                     if _k_mach and _k_loi and not final_text:
                         # `--resume <id>` mà CLI trả lỗi và không một chữ: mạch đó đã mất trên
                         # máy (sau cập nhật/dọn dẹp/đổi cwd). Bản trước ghi lại đúng id chết ấy
@@ -24994,6 +25264,9 @@ async def _chat_socket(ws):
                                 store.set_last_input_tokens, conv_sid,
                                 int(ev.get("context_tokens") or 0)
                                 or int(ev.get("input_tokens") or 0) + int(ev.get("cached") or 0))
+                            # E4a: Antigravity has no raw log Javis reads; this line is its only usage record.
+                            usage_store.record("antigravity-cli", actual_model or "?",
+                                               int(ev.get("input_tokens") or 0), int(ev.get("output_tokens") or 0))
                         elif et == "error":
                             await ws.send_text(_limit_frame(
                                 ev.get("content") or "", "antigravity-cli", actual_model or ""))
@@ -28172,7 +28445,12 @@ def _chat_files_before_delete(store, session_id: str) -> dict:
     """{name: (path, mtime)} of the staged files a chat's messages point at, read before the chat is deleted. {} on any
     error: the files then stay for the staging sweep, never fail the delete."""
     try:
-        return chat_delete_files.files_of(store.message_texts(session_id), STAGING)
+        # The files of a chat sit in the part of the upload area of the account the chat belongs to (staging_area.py).
+        principal = identity.user(store.session_user(session_id) or identity.OWNER_ID)
+        own = staging_area.area(STAGING, "" if principal.is_owner else principal.user_id if principal.known else "-")
+        if own is None:
+            return {}
+        return chat_delete_files.files_of(store.message_texts(session_id), own)
     except Exception as e:  # noqa: BLE001
         print(f"[chat delete] reading the sent files failed: {type(e).__name__}: {e}", file=sys.stderr)
         return {}
@@ -31117,6 +31395,8 @@ async def _tg_answer(text, meta=None, progress=None, channel="telegram", bot=Non
     _CONTEXT_RUNTIME.set_route(runtime_trace, engine_label,
                                api_model or mcfg.get("claude_model") or "mặc định")
     _trace_token = context_runtime.bind_trace(runtime_trace)
+    if brain and "brain" not in _luot:
+        _luot["brain"] = str(brain)   # E4a: usage lines of a channel or chatbot turn name its brain
     _luot_token = turn_context.bind(_luot)
     try:
         _hop_acted = [False]
@@ -33346,7 +33626,7 @@ def _tg_agent_mention(text, rows, bot_username=""):
 
 
 def _tg_owner_chat(chat) -> bool:
-    """A chat on the owner bot's whitelist. An empty whitelist answers anyone, so it allows no agent.
+    """A chat on the owner bot's whitelist. An empty whitelist allows nobody (the bot answers no one either).
 
     2026-11-08: the owner's Zalo bot too, by its prefixed key `zalo:<id>` (its empty list allows nobody)."""
     key = str(chat or "")
@@ -33422,6 +33702,69 @@ def _tg_agent_route(chat, text, bot_username="") -> dict:
     if row:
         out["agent"] = {"brain": root, **row}
     return out
+
+
+# The owner's Telegram bot admits only the chats on its list (2026-12-15). Before, an empty list admitted anyone, and
+# every message ran an OWNER turn (shell, files, MCP). A stranger, or the owner on a machine whose list was left empty,
+# now gets a pairing code and waits here for one click on the Channels page: the flow the Zalo bot already had.
+_TG_PAIRING = {}               # chat_id -> {chat_id, ten, ma, ts, nhac, lan}, same shape as _ZALO_CHO
+# chat_id -> when the owner was last told about it. A stranger who keeps writing (or comes back after Skip, which only
+# empties the queue) gets a new code each time, so without this the bell rang again for every new code.
+_TG_PAIRING_TOLD = {}
+TG_PAIRING_NOTICE_GAP = 24 * 3600
+TG_LISTED_ONLY_NOTICE = "listed_only_notice"   # settings.telegram flag: the one-time notice about the change was posted
+
+
+def _tg_pairing_refusal(code: str) -> str:
+    return localefmt.chu(
+        "Bạn chưa được cấp quyền dùng Javis này.\n"
+        f"Mã ghép nối của bạn: {code}\n"
+        "Nếu bạn là chủ máy: mở Javis, trang Kênh, thẻ Telegram, bấm Cho phép ở dòng có mã này. "
+        "Nếu không, đưa mã cho chủ máy.",
+        "You are not allowed to use this Javis yet.\n"
+        f"Your pairing code: {code}\n"
+        "If this is your Javis: open it, Channels page, Telegram tab, and press Allow on the row with this code. "
+        "Otherwise give the code to its owner.")
+
+
+def _tg_pairing_notice(entry) -> None:
+    """Bell notice when a chat joins the Telegram queue: the owner would not otherwise know someone is waiting.
+
+    At most one a day for the same chat, whether it was skipped or simply let expire from the queue."""
+    now = time.time()
+    for k in [k for k, t in _TG_PAIRING_TOLD.items() if now - t > TG_PAIRING_NOTICE_GAP]:
+        _TG_PAIRING_TOLD.pop(k, None)
+    cid = str(entry.get("chat_id") or "")
+    if cid in _TG_PAIRING_TOLD or len(_TG_PAIRING_TOLD) >= 500:
+        return      # told already today, or a flood of strangers: the queue on the Channels page still lists them
+    _TG_PAIRING_TOLD[cid] = now
+    who = entry.get("ten") or entry.get("chat_id")
+    inbox.add(localefmt.chu(
+        f"Có người nhắn bot Telegram mà chưa được phép: {who} (mã {entry['ma']}). Vào trang Kênh, thẻ Telegram, "
+        "bấm Cho phép nếu đúng người, hoặc Bỏ qua.",
+        f"Someone messaged the Telegram bot without being allowed: {who} (code {entry['ma']}). On the Channels page, "
+        "Telegram tab, press Allow if it is the right person, or Skip."),
+        kind="system", source="telegram", level="important", dedup=f"tg-pairing:{entry['chat_id']}:{entry['ma']}")
+
+
+def _tg_stranger(meta) -> str:
+    """`TelegramBot.stranger_fn` of the owner's bot: queue the chat, answer with its pairing code."""
+    return _pairing_add(_TG_PAIRING, meta, _tg_pairing_refusal, on_new=_tg_pairing_notice)
+
+
+def _tg_listed_only_notice(t: dict) -> None:
+    """Once per install: an owner bot that runs with an empty list now answers nobody until a chat is allowed.
+
+    Says what to do, so a machine that relied on the old open bot is moved over without guessing."""
+    if tg_parse_ids(t.get("chat_id")) or t.get(TG_LISTED_ONLY_NOTICE):
+        return
+    inbox.add(localefmt.chu(
+        "Bot Telegram giờ chỉ trả lời những chat được phép, và danh sách của bạn đang trống. Nhắn cho bot một câu, "
+        "bot sẽ đưa mã ghép nối; rồi vào trang Kênh, thẻ Telegram, bấm Cho phép ở dòng có mã đó.",
+        "The Telegram bot now answers only allowed chats, and your list is empty. Message the bot once to get a "
+        "pairing code, then on the Channels page, Telegram tab, press Allow on the row with that code."),
+        kind="system", source="telegram", level="important", dedup="tg-listed-only")
+    cfgmod.update_settings({"telegram": {TG_LISTED_ONLY_NOTICE: True}})
 
 
 def _tg_owner_precheck(text, meta):
@@ -33604,19 +33947,22 @@ _ZALO_CHO_NHAC = 10 * 60       # mỗi chat_id lạ chỉ nhận MỘT câu từ
 ZALO_CHAT_PREFIX = "zalo:"     # owner_chat của việc giao từ Zalo: "zalo:<chat_id>"
 
 
-def _zalo_don_cho():
-    het = [k for k, v in _ZALO_CHO.items() if time.time() - v.get("ts", 0) > _ZALO_CHO_TTL]
+def _pairing_prune(queue: dict) -> None:
+    """Drop waiting chats older than the TTL (shared by the owner's Zalo and Telegram bots)."""
+    het = [k for k, v in queue.items() if time.time() - v.get("ts", 0) > _ZALO_CHO_TTL]
     for k in het:
-        _ZALO_CHO.pop(k, None)
+        queue.pop(k, None)
 
 
-def _zalo_ghi_cho(meta) -> str:
-    """Đưa một chat lạ lên hàng chờ, trả câu bot nên đáp ("" = im, vừa đáp gần đây rồi)."""
-    _zalo_don_cho()
+def _pairing_add(queue: dict, meta, refusal, on_new=None) -> str:
+    """Put a stranger's chat on a pairing queue; return what the bot says ("" = stay quiet, it answered recently).
+
+    `refusal(code)` words the reply; `on_new(entry)` runs once when the chat joins the queue (the bell notice)."""
+    _pairing_prune(queue)
     cid = str((meta or {}).get("chat_id") or "").strip()
     if not cid:
         return ""
-    cu = _ZALO_CHO.get(cid)
+    cu = queue.get(cid)
     if cu:
         cu["lan"] = cu.get("lan", 0) + 1
         cu["ten"] = str((meta or {}).get("user_name") or cu.get("ten") or "")[:80]
@@ -33625,13 +33971,27 @@ def _zalo_ghi_cho(meta) -> str:
         if not nhac_lai:
             return ""      # im: không để người lạ bơm tin làm ngập cả hàng chờ lẫn chat của họ
         cu["nhac"] = time.time()
-        return _zalo_cau_tu_choi(cu["ma"])
-    if len(_ZALO_CHO) >= _ZALO_CHO_MAX:
-        _ZALO_CHO.pop(min(_ZALO_CHO, key=lambda k: _ZALO_CHO[k].get("ts", 0)), None)
+        return refusal(cu["ma"])
+    if len(queue) >= _ZALO_CHO_MAX:
+        queue.pop(min(queue, key=lambda k: queue[k].get("ts", 0)), None)
     ma = f"{secrets.randbelow(9000) + 1000}"
-    _ZALO_CHO[cid] = {"chat_id": cid, "ten": str((meta or {}).get("user_name") or "")[:80],
-                      "ma": ma, "ts": time.time(), "nhac": time.time(), "lan": 1}
-    return _zalo_cau_tu_choi(ma)
+    queue[cid] = {"chat_id": cid, "ten": str((meta or {}).get("user_name") or "")[:80],
+                  "ma": ma, "ts": time.time(), "nhac": time.time(), "lan": 1}
+    if on_new:
+        try:
+            on_new(queue[cid])
+        except Exception as e:  # noqa: BLE001 - a missed notice never lets the stranger in
+            print(f"[pairing notice] {type(e).__name__}: {e}", file=sys.stderr)
+    return refusal(ma)
+
+
+def _zalo_don_cho():
+    _pairing_prune(_ZALO_CHO)
+
+
+def _zalo_ghi_cho(meta) -> str:
+    """Đưa một chat lạ lên hàng chờ, trả câu bot nên đáp ("" = im, vừa đáp gần đây rồi)."""
+    return _pairing_add(_ZALO_CHO, meta, _zalo_cau_tu_choi)
 
 
 def _zalo_cau_tu_choi(ma: str) -> str:
@@ -33687,13 +34047,10 @@ def _zalo_precheck(text, meta):
     if cid and cid in ids:
         # An allowed chat: a mention naming no agent, or several, is answered with the list before a turn starts.
         return _tg_owner_precheck(text, {**(meta or {}), "chat_id": ZALO_CHAT_PREFIX + cid})
-    # DANH SÁCH RỖNG = CHƯA AI ĐƯỢC PHÉP, không phải "ai cũng được".
+    # DANH SÁCH RỖNG = CHƯA AI ĐƯỢC PHÉP, không phải "ai cũng được". Bot Telegram của chủ cũng
+    # vậy từ 15/12/2026 (`_tg_stranger`); trước đó bên Telegram ô trống là mở cho tất cả.
     #
-    # Đây là chỗ CỐ Ý khác Telegram, đừng "sửa" cho giống. Bên Telegram ô trống nghĩa là mở
-    # cho tất cả, và tài liệu phải đi kèm một câu dặn đừng để trống - vì bên đó user tự tra
-    # được id của mình bằng @userinfobot rồi điền vào trước khi bật.
-    #
-    # Zalo không có công cụ đó, nên luồng đúng là bật bot với ô TRỐNG rồi tự nhắn cho nó một
+    # Zalo không có @userinfobot để tra id, nên luồng đúng là bật bot với ô TRỐNG rồi tự nhắn cho nó một
     # câu để hiện lên hàng chờ. Nếu ô trống lại mở cho tất cả thì đúng cái luồng mà giao diện
     # đang hướng dẫn sẽ tạo ra một con bot ai nhắn cũng chạm được vào brain của chủ, trong
     # khoảng thời gian giữa lúc bật và lúc bấm Cho phép. Fail-closed.
@@ -35002,8 +35359,13 @@ def restart_telegram():
     if t.get("enabled") and t.get("token"):
         # `_tg_owner_*`: the shared turn and commands, plus talking to an agent (`@<agent>`, /agent).
         _TG_BOT = TelegramBot(t["token"], t.get("chat_id", ""), _tg_owner_answer, _tg_owner_command, _tg_callback,
-                              download_dir=_tg_inbox_dir, stt_fn=_stt_nghe, precheck_fn=_tg_owner_precheck)
+                              download_dir=_tg_inbox_dir, stt_fn=_stt_nghe, precheck_fn=_tg_owner_precheck,
+                              listed_only=True, stranger_fn=_tg_stranger)
         _TG_BOT.start()
+        try:
+            _tg_listed_only_notice(t)
+        except Exception as e:  # noqa: BLE001 - the bot runs either way
+            print(f"[telegram notice] {type(e).__name__}: {e}", file=sys.stderr)
         try:
             chatbot_runtime.release_admin_token("telegram")   # same as the Zalo admin bot (`restart_zalo_bot`)
         except Exception as e:  # noqa: BLE001 - the admin bot runs either way
@@ -35023,7 +35385,32 @@ async def telegram_status():
             "last_error": (_TG_BOT.last_error if _TG_BOT else ""),
             # Menu lệnh "/" đặt hụt: bot vẫn chạy, chỉ là gõ "/" không sổ ra danh sách. Tách
             # khỏi last_error vì vòng poll xoá last_error sau mỗi lượt thành công.
-            "loi_menu_lenh": (getattr(_TG_BOT, "loi_menu_lenh", "") if _TG_BOT else "")}
+            "loi_menu_lenh": (getattr(_TG_BOT, "loi_menu_lenh", "") if _TG_BOT else ""),
+            # Chats waiting for approval, shown on the Channels page with their name and code (same as Zalo's).
+            "cho": _tg_pairing_list()}
+
+
+def _tg_pairing_list() -> list:
+    _pairing_prune(_TG_PAIRING)
+    return sorted(_TG_PAIRING.values(), key=lambda x: x.get("ts", 0), reverse=True)
+
+
+@app.post("/telegram/allow")
+async def telegram_allow(chat_id: str = Form(...), on: str = Form("1")):
+    """Allow (or skip) one chat waiting on the Telegram queue, in one click. The running bot takes it at once."""
+    cid = str(chat_id or "").strip()
+    if not cid:
+        return JSONResponse({"ok": False, "error": localefmt.chu("Thiếu chat_id", "Missing chat_id")}, status_code=400)
+    if str(on).strip() not in ("", "0", "false"):
+        ids = tg_parse_ids(cfgmod.read_settings().get("telegram", {}).get("chat_id"))
+        if cid not in ids:
+            ids.append(cid)
+        cfgmod.update_settings({"telegram": {"chat_id": ",".join(ids)}})
+    _TG_PAIRING.pop(cid, None)   # off the queue either way: skipping is a decision too
+    ids = tg_parse_ids(cfgmod.read_settings().get("telegram", {}).get("chat_id"))
+    if _TG_BOT:
+        _TG_BOT.chat_ids = list(ids)
+    return {"ok": True, "chat_ids": ids}
 
 
 @app.post("/telegram/restart")
@@ -37207,6 +37594,8 @@ def _team_engine_for(team, agent_key, role):
         # on the turn's `job`), so the step can run again after a restart without sending or posting twice.
         if req.get("once_key"):
             ambient["job"] = str(req["once_key"])
+        if root and "brain" not in ambient:
+            ambient["brain"] = str(root)   # E4a: usage lines of a team step name the team's brain
         ambient["execution"] = turn_context.execution_metadata({
             "team_id": req.get("team_id"), "task_id": req.get("task_id"), "step_id": req.get("step_id"),
             "turn_id": req.get("turn_id"), "attempt": req.get("attempt"), "job_revision": req.get("job_revision"),
@@ -38856,9 +39245,10 @@ def _pulse_engine_for(key, ctx, purpose):
         # Kanban. Việc nền nó tạo (javis_task, javis_schedule) báo về chat riêng của trợ lý; `job` cho sổ "làm đúng một lần"
         # (once_ledger) để lần thử lại của cùng lượt không gửi, đăng hay đặt hàng lần hai.
         sid, _slug = await asyncio.to_thread(_pulse_dm_session, key)
-        tok = turn_context.bind(turn_context.make(
-            "pulse", chat_id=f"{WEB_CHAT_PREFIX}{sid}" if sid else "", session_id=sid or "",
-            job=f"pulse:{req.get('turn_id') or ''}"))
+        _turn = turn_context.make("pulse", chat_id=f"{WEB_CHAT_PREFIX}{sid}" if sid else "", session_id=sid or "",
+                                  job=f"pulse:{req.get('turn_id') or ''}")
+        _turn["brain"] = str(_pulse_brain_of(key) or "")   # E4a: usage lines of a pulse turn name its brain
+        tok = turn_context.bind(_turn)
         try:
             return await execute(body)
         finally:

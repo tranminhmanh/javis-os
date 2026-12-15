@@ -6,6 +6,47 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 
 Định dạng: mỗi phiên bản là một khối `## [x.y.z] - ngày`, bên dưới nhóm thay đổi theo `### Thêm mới / Sửa lỗi / Cải thiện / Bảo mật`.
 
+## [0.746.0] - 2026-12-15
+### Thêm mới
+- Trước khi cập nhật, Javis kiểm mọi gói và plugin đang cài với bản sắp lên. Gói khai không hợp bản mới, hay plugin viết cho số plugin API mà bản mới đã bỏ, thì Javis báo tên từng cái và hỏi: vẫn cập nhật hay chờ gói có bản mới. Không có gì vướng thì cập nhật như cũ.
+- Plugin API giờ có dải số được hỗ trợ (`OLDEST` đến `VERSION`), để bản lõi sau bỏ được một số cũ mà plugin cũ biết trước.
+
+## [0.745.0] - 2026-12-15
+### Thêm mới
+- Mỗi lần gọi AI ghi vào sổ mức dùng giờ kèm người dùng (chủ máy hay tài khoản nào), Brain, cuộc trò chuyện và kênh. Việc nền (nhắc hẹn, loop, workflow từ webhook), lượt trên kênh ngoài, chatbot, nhóm và pulse ghi Brain nó chạy. Đây là nền để sau này chia mức dùng theo người và theo Brain.
+### Sửa lỗi
+- Chat của chủ máy trên Grok Build và Antigravity trước đây không ghi mức dùng nào, nên trang mức dùng thiếu hẳn hai bộ não này. Giờ mỗi lượt đều được ghi.
+- Grok Build báo số token của một lượt hai lần (một dòng `usage`, rồi lặp lại ở `end`), nên lượt Grok trên kênh ngoài và chat của tài khoản bị đếm gấp đôi. Giờ mỗi lượt chỉ tính một lần.
+
+## [0.744.0] - 2026-12-15
+### Thêm mới
+- Mỗi tài khoản (không phải chủ máy) lưu được lựa chọn riêng: thứ tự menu, giọng nói, Brain mặc định, bộ não chính. Đọc và đổi qua `GET /me/prefs`, `POST /me/prefs`. Lựa chọn của chủ máy vẫn ở trang Cài đặt và Models như cũ.
+- Chat mới của tài khoản mở trên Brain mặc định của người đó, và chạy bằng bộ não người đó chọn. Tin thoại trong lượt của tài khoản đọc bằng giọng người đó chọn.
+### Bảo mật
+- Brain và bộ não lưu riêng chỉ là mong muốn, được kiểm lại mỗi lượt: chỉ Brain tài khoản được mở, chỉ bộ não đã kết nối trên máy và được chủ máy cấp (lượt chạy tốn khoá hay gói của chủ). Bị rút quyền, mất khoá hay bộ não bị đăng xuất thì tự về lựa chọn của máy. Xoá tài khoản thì xoá luôn lựa chọn riêng.
+- Tệp lựa chọn riêng bị hỏng thì không bị ghi đè, để không mất lựa chọn của người khác.
+
+## [0.743.1] - 2026-12-15
+### Bảo mật
+- Bot Zalo của chủ máy không còn gửi kết quả việc nền tới một chat ngoài danh sách được phép khi danh sách trống, giống bot Telegram.
+### Sửa lỗi
+- Một người lạ cứ nhắn bot Telegram (kể cả sau khi chủ bấm Bỏ qua) chỉ làm chuông kêu một lần mỗi ngày, thay vì mỗi lần một mã mới.
+- Tài liệu bot Zalo không còn nói bot Telegram để trống danh sách là ai cũng dùng được.
+
+## [0.743.0] - 2026-12-15
+### Bảo mật
+- Bot Telegram của chủ máy giờ chỉ trả lời những chat có trong ô Chat ID được phép. Để trống nghĩa là chưa ai dùng được. Trước đây để trống thì ai tìm ra bot cũng dùng được Javis với đủ quyền như chủ máy (chạy lệnh, đọc ghi file, gọi MCP).
+- Javis cũng không còn gửi tin nền tới một chat Telegram nằm ngoài danh sách khi danh sách trống.
+### Cải thiện
+- Không cần tra Chat ID nữa: người lạ nhắn bot nhận một mã ghép nối, hiện trên tab Telegram ở trang Kênh kèm tên và mã, chủ bấm Cho phép hoặc Bỏ qua. Chuông báo khi có người mới chờ. Máy đang để trống danh sách nhận một thông báo chỉ cách chuyển sang.
+
+## [0.742.0] - 2026-12-15
+### Bảo mật
+- **File gửi vào khung chat giờ tách riêng theo từng người.** Mỗi tài khoản ngoài chủ máy có một ngăn riêng trong
+- **File tải lên của tài khoản khác có giới hạn.** Mỗi file tối đa 25MB, mỗi người tối đa 200MB trong mấy ngày gần
+### Cải thiện
+- **Tài khoản được cấp quyền có thể gửi file vào khung chat của mình.** Javis đọc được file đó trong cuộc trò
+
 ## [0.741.0] - 2026-12-15
 ### Bảo mật
 - Tài khoản không phải chủ giờ chỉ được đọc brain được cấp. Ghi là quyền riêng do phần quản lý người dùng cấp (ví dụ cho Admin, hoặc cho brain riêng của từng người), hỏi lại ở mỗi lần ghi nên thu hồi có hiệu lực ngay.
