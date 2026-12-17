@@ -566,6 +566,26 @@ async def _doc_body(r) -> str:
     return (await r.aread()).decode("utf-8", "replace")
 
 
+def _is_muse_gateway_url(url: str) -> bool:
+    try:
+        import muse
+        return muse.is_gateway_url(url)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _chunk_attachments(obj: dict) -> list:
+    out = []
+    for ch in (obj or {}).get("choices") or []:
+        if (ch.get("index") or 0) != 0:
+            continue
+        node = ch.get("delta") or ch.get("message") or {}
+        for item in node.get("attachments") or []:
+            if isinstance(item, dict):
+                out.append(item)
+    return out
+
+
 async def _vong_stream(client_or_none, url, headers, payload, kieu):
     """MỘT vòng gọi model của vòng tool, dạng stream. Nhả {"type": "delta", "content"} khi chữ trả lời về,
     cuối cùng nhả {"type": "_vong", "r": _VongDaGom} mang đúng thứ bản non-stream trả về.
@@ -583,7 +603,8 @@ async def _vong_stream(client_or_none, url, headers, payload, kieu):
         da_nha = False
         try:
             if client_or_none is None:
-                client = httpx.AsyncClient(timeout=httpx.Timeout(180, connect=15))
+                req_timeout = 600 if _is_muse_gateway_url(url) else 180
+                client = httpx.AsyncClient(timeout=httpx.Timeout(req_timeout, connect=15))
             else:
                 client = client_or_none
             try:
@@ -623,6 +644,16 @@ async def _vong_stream(client_or_none, url, headers, payload, kieu):
                                 err = obj["error"] if isinstance(obj["error"], dict) else {"message": str(obj["error"])}
                                 break
                             piece = gom.them(obj)
+                            atts = _chunk_attachments(obj)
+                            if atts:
+                                import muse
+                                saved = await muse.save_attachments(atts, url, headers.get("Authorization", ""),
+                                                                    client=client)
+                                for md in saved:
+                                    joined = "".join(gom.content)
+                                    sep = "\n\n" if (joined.strip() and not joined.endswith("\n\n")) else ""
+                                    gom.content.append(sep + md)
+                                    piece += sep + md
                             if piece:
                                 da_nha = True
                                 yield {"type": "delta", "content": piece}
@@ -669,6 +700,18 @@ async def _vong_stream(client_or_none, url, headers, payload, kieu):
                                           ensure_ascii=False)
                         yield {"type": "_vong", "r": _VongDaGom(_ma_loi_stream(err), text=text, headers={})}
                         return
+                    if kieu == "cc" and _is_muse_gateway_url(url) and not gom.calls:
+                        joined = "".join(gom.content)
+                        if "![" not in joined and ".mp4)" not in joined:
+                            import muse
+                            rescued = await muse.rescue_promised_media(
+                                body.get("messages") or [], joined, url, headers.get("Authorization", ""))
+                            for md in rescued:
+                                cur = "".join(gom.content)
+                                sep = "\n\n" if (cur.strip() and not cur.endswith("\n\n")) else ""
+                                gom.content.append(sep + md)
+                                da_nha = True
+                                yield {"type": "delta", "content": sep + md}
                     if kieu == "cc":
                         data = gom.ket()
                     else:
@@ -1283,7 +1326,7 @@ def _thought_without_answer(label: str) -> dict:
 
 
 async def _openai_compat_stream(url, label, api_key, model, messages, reasoning, send_reasoning,
-                                extra_payload=None, fast_extra=None):
+                                extra_payload=None, fast_extra=None, timeout_s=0):
     """Chat Completions dạng OpenAI (dùng chung cho OpenAI + Gemini qua endpoint tương thích).
     Stream token-by-token + usage token ở chunk cuối. label chỉ dùng cho thông báo lỗi.
     extra_payload: provider-specific fields merged last (DeepSeek's thinking switch)."""
@@ -1295,7 +1338,8 @@ async def _openai_compat_stream(url, label, api_key, model, messages, reasoning,
     payload.update(extra_payload or {})
     payload.update(fast_extra or {})   # Fast mode (0.164.0)
     try:
-        timeout = httpx.Timeout(120.0, connect=15.0)
+        req_timeout = float(timeout_s) if timeout_s else (600.0 if _is_muse_gateway_url(url) else 120.0)
+        timeout = httpx.Timeout(req_timeout, connect=15.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with _observed_stream(client, "POST", url, headers=headers, json=payload) as (r, usage_event_id):
                 if r.status_code != 200:
@@ -1319,6 +1363,7 @@ async def _openai_compat_stream(url, label, api_key, model, messages, reasoning,
                     return
                 got = thought = False
                 usage = None
+                stream_parts = []
                 async for line in r.aiter_lines():
                     line = (line or "").strip()
                     if not line.startswith("data:"):
@@ -1339,7 +1384,26 @@ async def _openai_compat_stream(url, label, api_key, model, messages, reasoning,
                     c = delta.get("content")
                     if c:
                         got = True
+                        stream_parts.append(c)
                         yield {"type": "text", "content": c}
+                    atts = _chunk_attachments(obj)
+                    if atts:
+                        import muse
+                        saved = await muse.save_attachments(atts, url, headers["Authorization"], client=client)
+                        for md in saved:
+                            sep = "\n\n" if got else ""
+                            got = True
+                            stream_parts.append(sep + md)
+                            yield {"type": "text", "content": sep + md}
+                if _is_muse_gateway_url(url) and stream_parts:
+                    joined = "".join(stream_parts)
+                    if "![" not in joined and ".mp4)" not in joined:
+                        import muse
+                        rescued = await muse.rescue_promised_media(messages, joined, url, headers["Authorization"])
+                        for md in rescued:
+                            sep = "\n\n" if got else ""
+                            got = True
+                            yield {"type": "text", "content": sep + md}
                 if usage:
                     yield {"type": "usage", "input": usage.get("prompt_tokens", 0), "output": usage.get("completion_tokens", 0)}
                 if not got and thought:
@@ -1454,7 +1518,8 @@ async def muse_stream(api_key, model, messages, reasoning="off"):
     is, the gateway's default only when none was given (#1945)."""
     import muse
     async for ev in _openai_compat_stream(muse_chat_url(), "Muse", api_key or "none", muse.model_name(model),
-                                          muse.gateway_messages(messages), "off", False):
+                                          muse.gateway_messages(messages), "off", False,
+                                          timeout_s=muse.TURN_TIMEOUT_S):
         yield ev
 
 
@@ -2609,7 +2674,8 @@ async def _cc_tool_loop(url, headers, model, messages, mcp_tools, mcp_route, rea
             )
         payload.update(reasoning_extra or {})
         async def _gui(payload=payload):
-            async with httpx.AsyncClient(timeout=httpx.Timeout(180, connect=15), transport=transport) as client:
+            req_timeout = 600 if _is_muse_gateway_url(url) else 180
+            async with httpx.AsyncClient(timeout=httpx.Timeout(req_timeout, connect=15), transport=transport) as client:
                 r = await _observed_post(lambda: client.post(url, headers=headers, json=payload))
                 # Một số endpoint OpenAI-compatible chỉ nhận "required", không nhận named choice.
                 if (r.status_code in (400, 422) and requirement_pending
@@ -2711,6 +2777,11 @@ async def _cc_tool_loop(url, headers, model, messages, mcp_tools, mcp_route, rea
         usage_in += u.get("prompt_tokens", 0) or 0
         usage_out += u.get("completion_tokens", 0) or 0
         msg = ((data.get("choices") or [{}])[0]).get("message") or {}
+        if msg.get("attachments"):
+            import muse
+            saved = await muse.save_attachments(msg.get("attachments"), url, headers.get("Authorization", ""))
+            if saved:
+                msg = dict(msg, content=muse.append_markdown(msg.get("content") or "", saved))
         tcs = msg.get("tool_calls") or []
         if tcs:
             requirement_pending = False

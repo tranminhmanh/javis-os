@@ -934,6 +934,10 @@
       }
       if (isVaultRel(src)) {
         src = decodeVaultPath(src);   // %20 -> khoang trang; xem decodeVaultPath
+        if (!_choTrinhSua && VIDEO_EXT_RE.test(src.split(/[?#]/)[0])) {
+          var vUrl = esc(fileUrl(src.replace(/^\.?\//, "")));
+          return put('<video class="jv-video" controls playsinline preload="metadata" src="' + vUrl + '"></video><a ' + vaultLink(src) + ">" + esc(alt || src) + "</a>");
+        }
         var uv = ungVienAnh(src);
         if (uv.length) return put(imgHtml(uv[0], alt, src, uv.slice(1)));
       }

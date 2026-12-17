@@ -308,6 +308,14 @@ check("copy giữa stream bỏ metadata chưa đóng",
     && (src.match(/sha384-[A-Za-z0-9+\/=]{64}/g) || []).length === 2);
 })();
 
+// ---- Video vault embeds (both [x.mp4](attachments/...) and ![x](attachments/...mp4)) ----
+(function () {
+  const vLink = mdToHtml("[clip.mp4](attachments/muse/clip.mp4)");
+  check("vault video link renders <video class=jv-video>", has(vLink, '<video class="jv-video"') && has(vLink, "attachments%2Fmuse%2Fclip.mp4"));
+  const vImgSyntax = mdToHtml("![Muse clip](attachments/muse/clip.mp4)");
+  check("vault video with ![]() syntax also renders <video> in chat", has(vImgSyntax, '<video class="jv-video"') && !has(vImgSyntax, "<img"));
+})();
+
 if (fails.length) {
   console.log("\nFAIL - " + fails.length + " test: " + fails.join(", "));
   process.exit(1);

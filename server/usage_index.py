@@ -473,6 +473,8 @@ _EVENT_CODEX = {"codex", "openai-oauth", "chatgpt", "oauth"}
 _EVENT_GROK_CLI = {"grok-cli", "grok_cli", "grok"}
 # Antigravity CLI (Google plan) has no raw log Javis reads, so these lines are its only record.
 _EVENT_ANTIGRAVITY = {"antigravity-cli", "agy"}
+# Muse (Meta's muse.ai session through Muse Gateway) runs on an account cookie, not per-token API cash.
+_EVENT_MUSE = {"muse"}
 
 
 def _ingest_events(conn) -> int:
@@ -561,6 +563,9 @@ def _ingest_events(conn) -> int:
                            "activity": "chat", "project": "(events)"})
         elif prov in _EVENT_ANTIGRAVITY:
             events.append({**chung, "provider": "antigravity-cli", "source": "javis",
+                           "activity": "chat", "project": "(events)"})
+        elif prov in _EVENT_MUSE:
+            events.append({**chung, "provider": "muse", "source": "javis",
                            "activity": "chat", "project": "(events)"})
         elif prov in _EVENT_LOCAL:
             events.append({**chung, "provider": "local", "source": "javis",

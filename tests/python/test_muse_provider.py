@@ -203,6 +203,17 @@ class _Gw(BaseHTTPRequestHandler):
         return json.loads(self.rfile.read(n) or b"{}")
 
     def do_GET(self):
+        if self.path.startswith("/files/"):
+            name = self.path.split("?", 1)[0].rsplit("/", 1)[-1]
+            blob, ctype = STATE.get("files", {}).get(name, (None, ""))
+            if blob is None:
+                return self._json(404, {"error": {"message": "missing file"}})
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(blob)))
+            self.end_headers()
+            self.wfile.write(blob)
+            return
         if not self._auth():
             return
         if self.path == "/api/admin/accounts":
@@ -211,6 +222,13 @@ class _Gw(BaseHTTPRequestHandler):
         if self.path == "/v1/models":
             return self._json(200, {"object": "list", "data": [{"id": "muse-wonder-1.0"}, {"id": "muse-1"},
                                                                {"id": "bad id\n"}]})
+        if self.path == "/v1/jobs/job_vid1":
+            STATE["polls"] = STATE.get("polls", 0) + 1
+            if STATE["polls"] < 2:
+                return self._json(200, {"id": "job_vid1", "status": "running"})
+            return self._json(200, {"id": "job_vid1", "status": "succeeded",
+                                    "output": {"mime_type": "video/mp4",
+                                               "url": f"http://127.0.0.1:{self.server.server_address[1]}/files/jump.mp4?sig=9"}})
         self._json(404, {"error": {"message": "nope"}})
 
     def do_POST(self):
@@ -227,8 +245,35 @@ class _Gw(BaseHTTPRequestHandler):
             return self._json(200, {"account": {"id": a["id"]}, "test": {"ok": ok, "error": a["last_error"]}})
         if self.path.endswith("/test"):
             return self._json(200, {"ok": True})
+        if self.path == "/v1/videos/generations":
+            STATE["video_reqs"] = STATE.get("video_reqs", []) + [b]
+            return self._json(200, {"id": "job_vid1", "status": "queued"})
+        if self.path == "/v1/images/generations":
+            STATE["image_reqs"] = STATE.get("image_reqs", []) + [b]
+            return self._json(200, {"id": "job_img1", "status": "succeeded",
+                                    "output": {"mime_type": "image/webp",
+                                               "url": f"http://127.0.0.1:{self.server.server_address[1]}/files/cat.webp?sig=8"}})
         if self.path == "/v1/chat/completions":
             STATE["chat"].append(b)
+            custom = STATE.get("media_reply")
+            if custom:
+                if b.get("stream"):
+                    chunks = []
+                    if custom.get("content"):
+                        chunks.append({"id": "s1", "choices": [{"index": 0, "delta": {"content": custom["content"]}}]})
+                    if custom.get("attachments"):
+                        chunks.append({"id": "s1", "choices": [{"index": 0, "delta": {"attachments": custom["attachments"]},
+                                                                "finish_reason": "stop"}]})
+                    raw = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks).encode() + b"data: [DONE]\n\n"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+                return self._json(200, {"id": "m1", "choices": [{"index": 0, "message": {
+                    "role": "assistant", "content": custom.get("content", ""),
+                    "attachments": custom.get("attachments", [])}, "finish_reason": "stop"}]})
             seen_result = any("[tool result: javis_read_file]" in str(m.get("content")) for m in b["messages"])
             text = ("The file says: hello from the brain" if seen_result else
                     'Let me read it.\n<tool_calls>\n[{"name": "javis_read_file", "arguments": {"path": "notes/a.md"}}]\n</tool_calls>')
@@ -385,6 +430,133 @@ for a in list(STATE["accounts"]):
 check("removing the last account disconnects the card", cfgmod.read_settings()["model"].get("muse_on") is False)
 r = c.post("/provider/muse/connect", json={}).json()
 check("connect without a cookie and no account asks for one", r.get("ok") is False and r.get("error"), r)
+
+# ─────────── 5. Media attachments (image & video) and chat parity ───────────
+import resonance_grants  # noqa: E402
+import turn_context  # noqa: E402
+import usage_index  # noqa: E402
+import vision_input  # noqa: E402
+
+check("Muse accepts vision image_url input", vision_input.supported("muse"))
+check("Muse has Resonance API turn capabilities",
+      resonance_grants.engine_caps("muse") == {"turn_key": True, "submit_tool": True, "observed_write": False})
+check("Muse is mapped in usage_index events", "muse" in usage_index._EVENT_MUSE)
+
+FAKE_WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 \x18\x00\x00\x000123456789abcdef01234567"
+FAKE_MP4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom01234567"
+STATE["files"] = {
+    "cat.webp": (FAKE_WEBP, "image/webp"),
+    "jump.mp4": (FAKE_MP4, "video/mp4"),
+    "evil.webp": (b"<script>alert(1)</script>", "image/webp"),
+}
+check("sniff_media identifies webp and mp4, rejects html",
+      muse.sniff_media(FAKE_WEBP) == ("image", "webp")
+      and muse.sniff_media(FAKE_MP4) == ("video", "mp4")
+      and muse.sniff_media(b"<html></html>") == ("", ""))
+
+media_brain = tempfile.mkdtemp(prefix="javis-muse-brain-")
+tok = turn_context.bind({"kenh": "dashboard", "la_chu": True, "brain": media_brain})
+try:
+    # 5a. Non-stream tool loop (muse_chat_with_mcp -> ToolTextTransport) with both image and video attachments.
+    STATE["media_reply"] = {
+        "content": "Here is your cat and clip.",
+        "attachments": [
+            {"type": "image", "mime_type": "image/webp", "url": f"{GW}/files/cat.webp?sig=1"},
+            {"type": "video", "mime_type": "video/mp4", "url": f"{GW}/files/jump.mp4?sig=2"},
+            {"type": "image", "mime_type": "image/webp", "url": f"{GW}/files/evil.webp?sig=3"},
+            {"type": "image", "mime_type": "image/webp", "url": "http://127.0.0.1:9/files/cat.webp?sig=4"},
+            {"type": "image", "mime_type": "image/webp", "url": f"{GW}/api/admin/accounts"},
+        ],
+    }
+    evs = asyncio.run(_collect(engine.muse_chat_with_mcp(
+        KEY, "", [{"role": "user", "content": "Draw a cat and make a video"}], "off", TOOLS,
+        {"javis_read_file": {"call": _read}})))
+    ans = "".join(e.get("content", "") for e in evs if e.get("type") == "text")
+    muse_dir = os.path.join(media_brain, "attachments", "muse")
+    saved_files = sorted(os.listdir(muse_dir)) if os.path.isdir(muse_dir) else []
+    check("ToolTextTransport saves valid webp and mp4 into attachments/muse",
+          len(saved_files) == 2 and any(f.endswith(".webp") for f in saved_files)
+          and any(f.endswith(".mp4") for f in saved_files), saved_files)
+    check("reply embeds image with ![]() and video with []()",
+          "![Muse](attachments/muse/" in ans and ".webp)" in ans
+          and "](attachments/muse/" in ans and ".mp4)" in ans, ans)
+
+    # 5b. Stream tool-less path (muse_stream -> _openai_compat_stream) with video only and empty text.
+    STATE["media_reply"] = {
+        "content": "",
+        "attachments": [{"type": "video", "mime_type": "video/mp4", "url": f"{GW}/files/jump.mp4?sig=5"}],
+    }
+    evs_s = asyncio.run(_collect(engine.muse_stream(KEY, "", [{"role": "user", "content": "Make a clip"}])))
+    ans_s = "".join(e.get("content", "") for e in evs_s if e.get("type") == "text")
+    errs_s = [e for e in evs_s if e.get("type") == "error"]
+    check("muse_stream yields video attachment even when text content is empty",
+          not errs_s and ".mp4)" in ans_s, (ans_s, errs_s))
+
+    # 5c. OpenAI-Compatible streaming tool loop (_vong_stream) pointing at Muse Gateway.
+    m_compat = cfgmod.read_settings()
+    m_compat["model"]["openai_compat_base"] = GW + "/v1"
+    cfgmod.write_settings(m_compat)
+    os.environ["JAVIS_API_STREAM_TOOLS"] = "1"
+    STATE["media_reply"] = {
+        "content": "Rendered.",
+        "attachments": [{"type": "image", "mime_type": "image/webp", "url": f"{GW}/files/cat.webp?sig=6"}],
+    }
+    evs_c = asyncio.run(_collect(engine.openai_compat_chat_with_mcp(
+        KEY, "muse-1", [{"role": "user", "content": "Draw"}], "off", TOOLS,
+        {"javis_read_file": {"call": _read}})))
+    os.environ["JAVIS_API_STREAM_TOOLS"] = "0"
+    deltas_c = "".join(e.get("content", "") for e in evs_c if e.get("type") == "delta")
+    text_ev = next((e for e in evs_c if e.get("type") == "text"), {})
+    check("openai-compat streaming loop embeds attachment in delta and marks final text streamed",
+          "![Muse](attachments/muse/" in deltas_c and text_ev.get("streamed") is True
+          and text_ev.get("content") == deltas_c, (deltas_c, text_ev))
+finally:
+    STATE.pop("media_reply", None)
+    turn_context.reset(tok)
+
+# 5d. Non-owner read-only turn must not save files into the brain.
+ro_brain = tempfile.mkdtemp(prefix="javis-muse-ro-")
+tok_ro = turn_context.bind({"kenh": "dashboard", "la_chu": False, "user_id": "u1",
+                            "brain": ro_brain, "brain_name": "ReadOnlyBrain"})
+try:
+    got_ro = asyncio.run(muse.save_attachments(
+        [{"type": "image", "url": f"{GW}/files/cat.webp?sig=7"}], f"{GW}/v1/chat/completions"))
+    check("read-only member turn refuses writing attachments",
+          got_ro == [] and not os.path.exists(os.path.join(ro_brain, "attachments")), got_ro)
+finally:
+    turn_context.reset(tok_ro)
+
+# 5e. Dedicated generation endpoints (/v1/images/generations, /v1/videos/generations + /v1/jobs/{id}) and muse-media plugin.
+import importlib.util  # noqa: E402
+import types  # noqa: E402
+
+gen_brain = tempfile.mkdtemp(prefix="javis-muse-gen-")
+res_vid = asyncio.run(muse.generate_media(
+    "video", "a cat jumping", aspect_ratio="landscape", duration=5, vault_root=gen_brain,
+    mcfg={"muse_base": GW, "muse_key": KEY}, poll_interval_s=0.05))
+check("generate_media polls /v1/jobs and saves MP4 into attachments/muse",
+      res_vid.get("ok") is True and res_vid.get("rel_path", "").endswith(".mp4")
+      and os.path.isfile(res_vid.get("abs_path", "")) and STATE.get("polls", 0) >= 2, res_vid)
+check("generate_media maps landscape alias to 16:9 and forwards duration",
+      STATE["video_reqs"][-1]["aspect_ratio"] == "16:9" and STATE["video_reqs"][-1]["duration"] == 5,
+      STATE.get("video_reqs"))
+
+spec_mm = importlib.util.spec_from_file_location("muse_media_plugin", ROOT / "system" / "plugins" / "muse-media" / "plugin.py")
+mod_mm = importlib.util.module_from_spec(spec_mm)
+spec_mm.loader.exec_module(mod_mm)
+mm_tools = {}
+mod_mm.register(types.SimpleNamespace(register_tool=lambda **kw: mm_tools.setdefault(kw["name"], kw)))
+check("muse-media plugin registers muse_generate_image and muse_generate_video",
+      sorted(mm_tools) == ["muse_generate_image", "muse_generate_video"]
+      and all(t["min_mode"] == "safe" for t in mm_tools.values()))
+out_img = asyncio.run(mm_tools["muse_generate_image"]["handler"](
+    {"prompt": "orange cat", "aspect_ratio": "1:1"}, types.SimpleNamespace(vault_root=gen_brain)))
+check("muse_generate_image tool returns saved markdown embed",
+      "![Muse](attachments/muse/" in out_img and ".webp)" in out_img, out_img)
+out_outside = asyncio.run(muse.generate_media(
+    "image", "cat", reference_image="../outside.png", vault_root=gen_brain,
+    mcfg={"muse_base": GW, "muse_key": KEY}))
+check("reference_image outside the brain is refused", out_outside.get("ok") is False, out_outside)
 
 _srv.shutdown()
 print()

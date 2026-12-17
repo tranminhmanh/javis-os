@@ -43,8 +43,13 @@ _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$")
 DEFAULT_BASE = "http://127.0.0.1:8080"
 # A Muse turn that browses the web runs long; the gateway's own cap is 1200 seconds.
 TURN_TIMEOUT_S = 600
+MEDIA_SUBDIR = "muse"
+MAX_IMAGE_BYTES = 25 * 1024 * 1024
+MAX_VIDEO_BYTES = 150 * 1024 * 1024
+MEDIA_FETCH_TIMEOUT_S = 120.0
 _BASE_RE = re.compile(r"^https?://[A-Za-z0-9.\-\[\]:]+$")
 _COOKIE_RE = re.compile(r"hatch_sess=[^;\s]+")
+_ATTACHMENTS_DIR_RE = re.compile(r"^(\d+\s*[-_.]\s*)?attachments$", re.I)
 
 
 class GatewayError(Exception):
@@ -129,6 +134,450 @@ def base(mcfg: dict) -> str:
 
 def chat_url(mcfg: dict) -> str:
     return base(mcfg) + "/v1/chat/completions"
+
+
+def _origin_key(url: str) -> tuple:
+    try:
+        parts = urllib.parse.urlsplit(str(url or "").strip())
+        port = parts.port
+    except ValueError:
+        return ()
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https") or not parts.hostname or parts.username is not None or parts.password is not None:
+        return ()
+    return (scheme, parts.hostname.lower(), port or (443 if scheme == "https" else 80))
+
+
+def is_gateway_url(url: str, mcfg: dict | None = None) -> bool:
+    """True when `url` points at the configured Muse Gateway (even via the OpenAI-Compatible card)."""
+    target = _origin_key(url)
+    if not target:
+        return False
+    if mcfg is None:
+        try:
+            import config as cfgmod
+            mcfg = (cfgmod.read_settings().get("model") or {})
+        except Exception:  # noqa: BLE001
+            mcfg = {}
+    return target == _origin_key(base(mcfg))
+
+
+def _same_gateway_file(file_url: str, request_url: str) -> bool:
+    """Only fetch signed `/files/...` attachments served from the exact same origin as `request_url`."""
+    file_origin = _origin_key(file_url)
+    if not file_origin or file_origin != _origin_key(request_url):
+        return False
+    path = urllib.parse.urlsplit(str(file_url).strip()).path or ""
+    return path.startswith("/files/") and ".." not in path.split("/")
+
+
+def sniff_media(raw: bytes) -> tuple:
+    """Inspect magic bytes and return `(kind, ext)` for safe image/video formats, else `("", "")`."""
+    if not raw:
+        return "", ""
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image", "png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image", "jpg"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "image", "gif"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image", "webp"
+    if len(raw) >= 12 and raw[4:8] == b"ftyp":
+        return "video", "mp4"
+    if raw.startswith(b"\x1a\x45\xdf\xa3"):
+        return "video", "webm"
+    return "", ""
+
+
+def _attachments_dir(vault: Path) -> Path:
+    try:
+        for name in sorted(os.listdir(vault)):
+            if _ATTACHMENTS_DIR_RE.match(name.strip()) and (vault / name).is_dir():
+                return vault / name
+    except OSError:
+        pass
+    return vault / "attachments"
+
+
+def _attachment_vault(vault_root=None) -> Path | None:
+    """Resolve the brain folder to store downloaded Muse media in, respecting non-owner read-only brains."""
+    if vault_root:
+        root = Path(str(vault_root))
+        return root if root.is_dir() else None
+    turn = None
+    try:
+        import turn_context
+        turn = turn_context.current()
+    except Exception:  # noqa: BLE001
+        turn = None
+    if turn:
+        try:
+            import access
+            import identity
+            who = identity.turn_account(turn)
+        except Exception:  # noqa: BLE001
+            who = ""
+        if who:
+            brain_name = str(turn.get("brain_name") or "").strip()
+            stamped = str(turn.get("brain") or "").strip()
+            if not (brain_name and stamped and access.brain_writable(who, brain_name)):
+                return None
+            root = Path(stamped)
+            return root if root.is_dir() else None
+        stamped = str(turn.get("brain") or "").strip()
+        if stamped and Path(stamped).is_dir():
+            return Path(stamped)
+    try:
+        import default_brain
+        fallback = Path(default_brain.path(default_brain.brains_dir_from_env()))
+        return fallback if fallback.is_dir() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def format_attachment_markdown(kind: str, rel_path: str) -> str:
+    rel = str(rel_path or "").replace("\\", "/").lstrip("/")
+    if kind == "video":
+        return f"[{Path(rel).name}]({rel})"
+    return f"![Muse]({rel})"
+
+
+def append_markdown(text: str, blocks) -> str:
+    out = str(text or "")
+    for block in blocks or []:
+        b = str(block or "").strip()
+        if not b or b in out:
+            continue
+        out = (out.rstrip() + "\n\n" + b) if out.strip() else b
+    return out
+
+
+async def save_attachments(attachments, request_url: str, auth_header: str = "",
+                           vault_root=None, client: httpx.AsyncClient | None = None) -> list:
+    """Download Muse Gateway media attachments into `<vault>/attachments/muse/` and return Markdown embeds."""
+    items = [a for a in (attachments or []) if isinstance(a, dict) and str(a.get("url") or "").strip()]
+    if not items:
+        return []
+    vault = _attachment_vault(vault_root)
+    if vault is None:
+        return []
+    urls = []
+    for a in items:
+        u = str(a["url"]).strip()
+        if u not in urls and _same_gateway_file(u, request_url):
+            urls.append(u)
+    if not urls:
+        return []
+
+    headers = {"Authorization": auth_header} if str(auth_header or "").strip() else {}
+    own_client = client is None
+    http = client if client is not None else httpx.AsyncClient(
+        timeout=httpx.Timeout(MEDIA_FETCH_TIMEOUT_S, connect=15), follow_redirects=False)
+    markdowns = []
+    try:
+        for url in urls:
+            try:
+                async with http.stream("GET", url, headers=headers) as resp:
+                    if resp.status_code != 200:
+                        continue
+                    buf = bytearray()
+                    too_big = False
+                    async for chunk in resp.aiter_bytes():
+                        buf.extend(chunk)
+                        if len(buf) > MAX_VIDEO_BYTES:
+                            too_big = True
+                            break
+                    if too_big or not buf:
+                        continue
+                raw = bytes(buf)
+                kind, ext = sniff_media(raw)
+                if not kind or (kind == "image" and len(raw) > MAX_IMAGE_BYTES):
+                    continue
+                folder = _attachments_dir(vault) / MEDIA_SUBDIR
+                folder.mkdir(parents=True, exist_ok=True)
+                fname = f"muse-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}.{ext}"
+                fpath = folder / fname
+                fpath.write_bytes(raw)
+                rel = os.path.relpath(fpath, vault).replace(os.sep, "/")
+                markdowns.append(format_attachment_markdown(kind, rel))
+            except Exception:  # noqa: BLE001 - one failed attachment never crashes the whole reply
+                continue
+    finally:
+        if own_client:
+            await http.aclose()
+    return markdowns
+
+
+IMAGE_RATIOS = ("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3")
+VIDEO_RATIOS = ("16:9", "9:16", "1:1")
+_RATIO_ALIASES = {"square": "1:1", "landscape": "16:9", "portrait": "9:16"}
+MAX_REF_BYTES = 15 * 1024 * 1024
+_REF_IMAGE_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                   ".webp": "image/webp", ".gif": "image/gif"}
+
+
+def gateway_bearer(mcfg: dict | None = None) -> str:
+    """Bearer token for `/v1/*` media calls: admin key (page, env, local config.json), or OpenAI-Compat key on same host."""
+    if mcfg is None:
+        try:
+            import config as cfgmod
+            mcfg = (cfgmod.read_settings().get("model") or {})
+        except Exception:  # noqa: BLE001
+            mcfg = {}
+    key = admin_key(mcfg)
+    if key:
+        return key
+    compat_base = str((mcfg or {}).get("openai_compat_base") or "").strip()
+    compat_key = str((mcfg or {}).get("openai_compat_key") or "").strip()
+    if compat_base and compat_key and _origin_key(compat_base) == _origin_key(base(mcfg)):
+        return compat_key
+    return ""
+
+
+def normalize_ratio(raw: str, kind: str = "image") -> str:
+    allowed = VIDEO_RATIOS if kind == "video" else IMAGE_RATIOS
+    default = "16:9" if kind == "video" else "1:1"
+    val = str(raw or "").strip().lower()
+    val = _RATIO_ALIASES.get(val, val)
+    return val if val in allowed else default
+
+
+def _read_brain_reference(raw_path: str, vault: Path) -> tuple:
+    """Read a reference image inside `vault` as `(data_url, error)`; refuses paths outside `vault`."""
+    import base64
+    cleaned = str(raw_path or "").strip()
+    if not cleaned:
+        return "", ""
+    vault_res = vault.resolve()
+    candidate = Path(cleaned).expanduser()
+    resolved = (candidate if candidate.is_absolute() else (vault_res / candidate)).resolve()
+    try:
+        resolved.relative_to(vault_res)
+    except ValueError:
+        return "", _say(f"Ảnh tham chiếu '{cleaned}' nằm ngoài brain.",
+                        f"Reference image '{cleaned}' is outside the brain.")
+    if not resolved.is_file():
+        return "", _say(f"Không tìm thấy ảnh tham chiếu '{cleaned}' trong brain.",
+                        f"Reference image '{cleaned}' was not found in the brain.")
+    mime = _REF_IMAGE_MIME.get(resolved.suffix.lower())
+    if not mime:
+        return "", _say(f"'{resolved.name}' không phải ảnh hỗ trợ (png/jpg/webp/gif).",
+                        f"'{resolved.name}' is not a supported image (png/jpg/webp/gif).")
+    data = resolved.read_bytes()
+    if not data:
+        return "", _say(f"Ảnh '{resolved.name}' bị rỗng (0 byte).",
+                        f"Image '{resolved.name}' is empty (0 bytes).")
+    if len(data) > MAX_REF_BYTES:
+        return "", _say(f"Ảnh '{resolved.name}' vượt quá {MAX_REF_BYTES // (1024 * 1024)} MB.",
+                        f"Image '{resolved.name}' exceeds {MAX_REF_BYTES // (1024 * 1024)} MB.")
+    return f"data:{mime};base64," + base64.b64encode(data).decode("ascii"), ""
+
+
+async def generate_media(kind: str, prompt: str, *, aspect_ratio: str = "", duration: int = 5,
+                         reference_image: str = "", vault_root=None, mcfg: dict | None = None,
+                         timeout_s: float = TURN_TIMEOUT_S, poll_interval_s: float = 3.0,
+                         transport: httpx.AsyncBaseTransport | None = None) -> dict:
+    """Generate an image or video via Muse Gateway (`/v1/images/generations` or `/v1/videos/generations`), poll the
+    job until completion, and save the media file into `<vault>/attachments/muse/`."""
+    import asyncio
+    media_kind = "video" if str(kind or "").lower() == "video" else "image"
+    clean_prompt = str(prompt or "").strip()
+    if not clean_prompt:
+        return {"ok": False, "error": _say("Thiếu mô tả nội dung cần tạo.", "Missing media prompt.")}
+    if mcfg is None:
+        try:
+            import config as cfgmod
+            mcfg = (cfgmod.read_settings().get("model") or {})
+        except Exception:  # noqa: BLE001
+            mcfg = {}
+    key = gateway_bearer(mcfg)
+    if not key:
+        return {"ok": False, "error": _say(
+            "Chưa có khoá kết nối Muse Gateway. Bật Muse Gateway trên máy hoặc điền khoá ở trang Models.",
+            "No Muse Gateway key found. Start Muse Gateway on this machine or enter the key on the Models page.")}
+    vault = _attachment_vault(vault_root)
+    if vault is None:
+        return {"ok": False, "error": _say("Không xác định được thư mục brain để lưu file.",
+                                           "Could not resolve a writable brain folder to save media.")}
+
+    ratio = normalize_ratio(aspect_ratio, media_kind)
+    payload: dict = {"prompt": clean_prompt, "aspect_ratio": ratio, "async": True}
+    if media_kind == "video":
+        try:
+            dur = int(duration or 5)
+        except (TypeError, ValueError):
+            dur = 5
+        payload["duration"] = max(3, min(10, dur))
+    if str(reference_image or "").strip():
+        data_url, ref_err = _read_brain_reference(reference_image, vault)
+        if ref_err:
+            return {"ok": False, "error": ref_err}
+        if data_url:
+            payload["reference_image"] = data_url
+
+    gw_base = base(mcfg)
+    endpoint = f"{gw_base}/v1/{'videos' if media_kind == 'video' else 'images'}/generations"
+    auth = "Bearer " + key
+    headers = {"Authorization": auth, "Content-Type": "application/json", "Accept": "application/json"}
+    deadline = time.monotonic() + float(timeout_s)
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(min(float(timeout_s), 120.0), connect=15.0),
+                                     transport=transport) as client:
+            resp = await client.post(endpoint, headers=headers, json=payload)
+            if resp.status_code not in (200, 201, 202):
+                try:
+                    msg = ((resp.json().get("error") or {}).get("message")) or resp.text
+                except ValueError:
+                    msg = resp.text
+                return {"ok": False, "error": _say(f"Muse Gateway trả lỗi {resp.status_code}: {str(msg)[:240]}",
+                                                   f"Muse Gateway returned {resp.status_code}: {str(msg)[:240]}")}
+            job = resp.json()
+            file_url = str(((job.get("output") or {}).get("url"))
+                           or (((job.get("data") or [{}])[0] or {}).get("url") if isinstance(job.get("data"), list) else "")
+                           or "").strip()
+            job_id = str(job.get("id") or "").strip()
+            status = str(job.get("status") or "").strip().lower()
+
+            while not file_url and job_id and status not in ("succeeded", "failed"):
+                if time.monotonic() >= deadline:
+                    return {"ok": False, "error": _say(
+                        f"Tạo {media_kind} trên Muse quá hạn {int(timeout_s)} giây (job {job_id}).",
+                        f"Muse {media_kind} generation timed out after {int(timeout_s)}s (job {job_id}).")}
+                await asyncio.sleep(poll_interval_s)
+                poll_resp = await client.get(f"{gw_base}/v1/jobs/{_q(job_id)}",
+                                             headers={"Authorization": auth, "Accept": "application/json"})
+                if poll_resp.status_code != 200:
+                    return {"ok": False, "error": _say(
+                        f"Không đọc được trạng thái job {job_id} ({poll_resp.status_code}).",
+                        f"Could not read Muse job {job_id} ({poll_resp.status_code}).")}
+                job = poll_resp.json()
+                status = str(job.get("status") or "").strip().lower()
+                if status == "failed":
+                    err_msg = str(((job.get("error") or {}).get("message")) or "generation failed")
+                    return {"ok": False, "error": _say(f"Muse báo lỗi tạo {media_kind}: {err_msg[:240]}",
+                                                       f"Muse {media_kind} generation failed: {err_msg[:240]}")}
+                file_url = str(((job.get("output") or {}).get("url")) or "").strip()
+
+            if not file_url:
+                err_msg = str(((job.get("error") or {}).get("message")) or "no media URL returned")
+                return {"ok": False, "error": _say(f"Muse không trả về file {media_kind}: {err_msg[:240]}",
+                                                   f"Muse returned no {media_kind} file: {err_msg[:240]}")}
+
+            embeds = await save_attachments([{"type": media_kind, "url": file_url}], endpoint, auth,
+                                            vault_root=vault, client=client)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": _say(f"Không gọi được Muse Gateway ({type(exc).__name__}): {exc}",
+                                           f"Could not reach Muse Gateway ({type(exc).__name__}): {exc}")}
+
+    if not embeds:
+        return {"ok": False, "error": _say(f"Không tải hoặc lưu được file {media_kind} từ Muse Gateway.",
+                                           f"Could not download or save the {media_kind} file from Muse Gateway.")}
+    embed = embeds[0]
+    rel = embed.rsplit("(", 1)[-1].rstrip(")")
+    return {"ok": True, "kind": media_kind, "rel_path": rel, "abs_path": str(vault / rel),
+            "markdown": embed, "aspect_ratio": ratio, "job_id": job_id}
+
+
+_ANNOUNCE_MEDIA_RE = re.compile(
+    r"\b(?:tạo ngay|vẽ ngay|làm ngay|bắt đầu tạo|bắt đầu vẽ|đang tạo|đang vẽ|mình tạo|em tạo|mình vẽ|em vẽ|"
+    r"generating|creating your|drawing your|making your|i(?:'ll| will) (?:generate|create|draw|make)|"
+    r"let me (?:generate|create|draw|make))\b",
+    re.I,
+)
+_VIDEO_NOUN_RE = re.compile(r"\b(?:video|clip)\b", re.I)
+_IMAGE_NOUN_RE = re.compile(
+    r"\b(?:hình|ảnh|tranh|minh ho[ạa]|logo|poster|banner|avatar|image|picture|photo|illustration)\b", re.I
+)
+_CREATE_VERB_RE = re.compile(
+    r"\b(?:tạo|làm|vẽ|dựng|sinh|render|create|make|generate|draw|paint)\b", re.I
+)
+_DRAW_ALONE_RE = re.compile(r"\b(?:vẽ|draw|paint)\b", re.I)
+_RATIO_IN_TEXT_RE = re.compile(r"\b(16:9|9:16|1:1|4:3|3:4|3:2|2:3)\b")
+_DURATION_IN_TEXT_RE = re.compile(r"\b([3-9]|10)\s*(?:s|sec|secs|second|seconds|giây)\b", re.I)
+
+
+def strip_host_headers(user_text: str) -> str:
+    """Strip leading `[...]` context blocks Javis prepends to the user's message so media generation gets clean words."""
+    s = str(user_text or "").strip()
+    while s.startswith("["):
+        end = s.find("]\n")
+        if end != -1:
+            s = s[end + 2:].lstrip()
+            continue
+        close = s.find("]")
+        if close != -1 and close < 4000 and "\n\n" in s[:close + 4]:
+            s = s[close + 1:].lstrip()
+            continue
+        if close != -1 and close + 1 < len(s) and s[close + 1] in ("\n", " "):
+            s = s[close + 1:].lstrip()
+            continue
+        break
+    return s.strip()
+
+
+def promised_media_request(messages, reply_text: str) -> dict | None:
+    """When the user asked to generate an image/video and Muse replied with only a short 'creating it now' promise
+    (because flattened system prompts keep Meta AI in text chat mode with `attachments: []`), return the generation
+    parameters `{kind, prompt, aspect_ratio, duration}` to run on `/v1/{images|videos}/generations`; else None."""
+    reply = str(reply_text or "").strip()
+    if not reply or len(reply) > 450 or "![" in reply or ".mp4)" in reply or "<tool_calls" in reply.lower():
+        return None
+    if not _ANNOUNCE_MEDIA_RE.search(reply):
+        return None
+    last_user = ""
+    for m in reversed(messages or []):
+        if isinstance(m, dict) and m.get("role") == "user":
+            txt = _text(m.get("content")).strip()
+            if txt and not txt.startswith(("[tool result:", "[Javis]")):
+                last_user = strip_host_headers(txt)
+                break
+    if not last_user:
+        return None
+    has_video = bool(_VIDEO_NOUN_RE.search(last_user) and _CREATE_VERB_RE.search(last_user))
+    has_image = bool((_IMAGE_NOUN_RE.search(last_user) and _CREATE_VERB_RE.search(last_user))
+                     or (_DRAW_ALONE_RE.search(last_user) and not _VIDEO_NOUN_RE.search(last_user)))
+    if not has_video and not has_image:
+        return None
+    kind = "video" if has_video else "image"
+    ratio_match = _RATIO_IN_TEXT_RE.search(last_user)
+    dur_match = _DURATION_IN_TEXT_RE.search(last_user)
+    ratio = ratio_match.group(1) if ratio_match else ("16:9" if kind == "video" else "1:1")
+    duration = int(dur_match.group(1)) if dur_match else 5
+    return {"kind": kind, "prompt": last_user[:1500], "aspect_ratio": ratio, "duration": duration}
+
+
+async def rescue_promised_media(messages, reply_text: str, request_url: str, auth_header: str = "",
+                                vault_root=None, poll_interval_s: float = 3.0,
+                                transport: httpx.AsyncBaseTransport | None = None) -> list:
+    """Run `/v1/{images|videos}/generations` when `promised_media_request` matches, returning `[markdown]` or `[]`."""
+    req = promised_media_request(messages, reply_text)
+    if not req:
+        return []
+    origin = _origin_key(request_url)
+    if not origin:
+        return []
+    scheme, host, port = origin
+    gw_base = f"{scheme}://{host}:{port}"
+    token = str(auth_header or "").strip()
+    if token.lower().startswith("bearer "):
+        token = token[7:].strip()
+    if not token or token == "none":
+        token = gateway_bearer()
+    if not token:
+        return []
+    res = await generate_media(
+        req["kind"],
+        req["prompt"],
+        aspect_ratio=req["aspect_ratio"],
+        duration=req["duration"],
+        vault_root=vault_root,
+        mcfg={"muse_base": gw_base, "muse_key": token},
+        poll_interval_s=poll_interval_s,
+        transport=transport,
+    )
+    return [res["markdown"]] if res.get("ok") and res.get("markdown") else []
 
 
 def _config_key() -> str:
@@ -388,7 +837,10 @@ def tools_prompt(tools, choice=None) -> str:
         "# === TOOLS ===",
         "You work inside Javis and can use the tools listed below. Javis runs them on the owner's machine and "
         "sends back the result. Use them instead of saying you cannot do something, and instead of running the same "
-        "work in your own sandbox: only these tools reach the owner's files and connections.",
+        "work in your own sandbox: only these tools reach the owner's files and connections. "
+        "Never guess the contents of any local file, schedule, or connection data without calling the tool first. "
+        "For image or video generation, call muse_generate_image or muse_generate_video when listed; "
+        "otherwise use your built-in media generation directly so the gateway attaches the file.",
         "To call tools, reply with ONLY this block, nothing before or after it:",
         "<tool_calls>",
         '[{"name": "tool_name", "arguments": {"param": "value"}}]',
@@ -519,16 +971,17 @@ def parse_tool_calls(text: str, names) -> tuple:
     return before.strip(), calls
 
 
-def openai_reply(data: dict, names, model: str = "") -> dict:
+def openai_reply(data: dict, names, model: str = "", media_markdown=None) -> dict:
     """The gateway's chat answer as an OpenAI chat completion, with `tool_calls` when Muse asked for tools. `model` is
     the model the request asked for; the gateway's own answer wins when it names one."""
     choice = ((data or {}).get("choices") or [{}])[0] or {}
     msg = choice.get("message") or {}
     text = _text(msg.get("content"))
     before, calls = parse_tool_calls(text, names) if names else (text, [])
-    out = {"role": "assistant", "content": before if calls else text}
+    body = append_markdown(before if calls else text, media_markdown)
+    out = {"role": "assistant", "content": body}
     if calls:
-        out["content"] = before or None
+        out["content"] = body or None
         out["tool_calls"] = [{"id": "call_" + uuid.uuid4().hex[:16], "type": "function",
                               "function": {"name": c["name"], "arguments": json.dumps(c["arguments"], ensure_ascii=False)}}
                              for c in calls]
@@ -558,14 +1011,24 @@ class ToolTextTransport(httpx.AsyncBaseTransport):
         headers = {"Authorization": request.headers.get("Authorization", ""), "Content-Type": "application/json"}
         async with httpx.AsyncClient(timeout=httpx.Timeout(self.timeout + 30, connect=15)) as client:
             r = await client.post(str(request.url), headers=headers, json=payload)
-        if r.status_code != 200:
-            return httpx.Response(r.status_code, content=r.content,
-                                  headers={"content-type": r.headers.get("content-type", "application/json")},
-                                  request=request)
-        try:
-            data = r.json()
-        except ValueError:
-            return httpx.Response(502, json={"error": {"message": _say("Muse Gateway trả về thứ không phải JSON.",
-                                                                       "Muse Gateway did not answer in JSON.")}},
-                                  request=request)
-        return httpx.Response(200, json=openai_reply(data, tool_names(tools), model), request=request)
+            if r.status_code != 200:
+                return httpx.Response(r.status_code, content=r.content,
+                                      headers={"content-type": r.headers.get("content-type", "application/json")},
+                                      request=request)
+            try:
+                data = r.json()
+            except ValueError:
+                return httpx.Response(502, json={"error": {"message": _say("Muse Gateway trả về thứ không phải JSON.",
+                                                                           "Muse Gateway did not answer in JSON.")}},
+                                      request=request)
+            attachments = (((data.get("choices") or [{}])[0] or {}).get("message") or {}).get("attachments") or []
+            media = await save_attachments(attachments, str(request.url), headers.get("Authorization", ""),
+                                           client=client)
+        names = tool_names(tools)
+        if not media:
+            msg_text = _text((((data.get("choices") or [{}])[0] or {}).get("message") or {}).get("content"))
+            _, parsed_calls = parse_tool_calls(msg_text, names) if names else (msg_text, [])
+            if not parsed_calls:
+                media = await rescue_promised_media(body.get("messages") or [], msg_text, str(request.url),
+                                                    headers.get("Authorization", ""))
+        return httpx.Response(200, json=openai_reply(data, names, model, media), request=request)

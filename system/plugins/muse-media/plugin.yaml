@@ -1,0 +1,13 @@
+name: Tạo ảnh và video (Muse)
+name_en: "Create images and videos (Muse)"
+slug: muse-media
+version: 1.0.0
+description: Tạo ảnh và video ngắn (MP4) qua Muse Gateway trên máy, lưu trực tiếp vào attachments/muse/ của brain để phát ngay trong khung chat.
+description_en: "Creates images and short MP4 videos through Muse Gateway, saving files into the brain's attachments/muse/ folder for inline playback in chat."
+author: Javis (bundled)
+enabled: true
+min_mode: safe
+tools:
+  - muse_generate_image
+  - muse_generate_video
+hooks: []
