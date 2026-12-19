@@ -443,7 +443,8 @@ def mirror_skills(root) -> None:
                 try:
                     dst_dir = mirror / d.name
                     rels = sorted(p.relative_to(d).as_posix()
-                                  for p in d.rglob("*") if p.is_file())
+                                  for p in d.rglob("*")
+                                  if p.is_file() and ".git" not in p.relative_to(d).parts)
                     for rel in rels:
                         dst_f = dst_dir / rel
                         dst_f.parent.mkdir(parents=True, exist_ok=True)

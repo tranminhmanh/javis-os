@@ -1468,14 +1468,14 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
             return ""
         return next((g for g in _goc_lv if rp == Path(g) or Path(g) in rp.parents), "")
 
-    def _moc_truoc(p, ly_do):
+    async def _moc_truoc(p, ly_do):
         """Mốc khôi phục trước thao tác thay đổi đầu tiên của lượt, chỉ trong thư mục làm việc."""
         g = _goc_cua(p) if p is not None else (_goc_lv[0] if _goc_lv else "")
         if not (_sid_coding and g):
             return ""
         try:
             import coding_checkpoint
-            return coding_checkpoint.tao_neu_can(_sid_coding, g, ly_do)
+            return await asyncio.to_thread(coding_checkpoint.tao_neu_can, _sid_coding, g, ly_do)
         except Exception:
             return ""
 
@@ -1669,7 +1669,7 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
             chan = coding_files.chan_ghi_de(_sid_coding, p)
             if chan:
                 return chan
-            canh_bao = _moc_truoc(p, f"ghi {(args or {}).get('path')}")
+            canh_bao = await _moc_truoc(p, f"ghi {(args or {}).get('path')}")
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(noi_dung, encoding="utf-8")
         if _sid_coding and _trong_lam_viec(p):
@@ -1684,7 +1684,7 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
             return loi
         if not p.is_file():
             return (f"ERROR: không có file '{args.get('path')}'. Tạo file mới thì dùng javis_write_file.")
-        canh_bao = _moc_truoc(p, f"sửa {args.get('path')}") if (_sid_coding and _trong_lam_viec(p)) else ""
+        canh_bao = await _moc_truoc(p, f"sửa {args.get('path')}") if (_sid_coding and _trong_lam_viec(p)) else ""
         ra = await asyncio.to_thread(
             coding_files.sua_file, p, str(args.get("old_string") or ""), str(args.get("new_string") or ""),
             bool(args.get("replace_all")), _sid_coding if _trong_lam_viec(p) else "", str(args.get("path") or p.name))
@@ -1947,7 +1947,7 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
             nguy = coding_terminal.la_nguy_hiem(lenh)
             canh_bao = ""
             if nguy or not coding_terminal.la_chi_doc(lenh):
-                canh_bao = _moc_truoc(None, ("NGUY HIỂM: " if nguy else "lệnh: ") + lenh[:80])
+                canh_bao = await _moc_truoc(None, ("NGUY HIỂM: " if nguy else "lệnh: ") + lenh[:80])
             if args.get("background"):
                 ket = await asyncio.to_thread(coding_terminal.chay_nen, lenh, _sid_coding, _goc_lv,
                                               str(args.get("workdir") or ""), str(vault_root or ""), _chat_id())

@@ -21238,14 +21238,14 @@ async def _start_scheduler():
                                 kq = await asyncio.to_thread(media_gc.sweep, _mb, tuoi, tran,
                                                              None, not _giu_anh, _giu_file)
                                 if kq.get("files"):
-                                    print(f"[media gc] {_mb}: dọn {kq['files']} tệp, "
+                                    print(f"[media gc] {_mb}: cleaned {kq['files']} files, "
                                           f"{kq['bytes'] // (1024 * 1024)}MB")
                             # Staging KHÔNG theo brain: nó là một thư mục dùng chung trong
                             # STATE_DIR, nên quét đúng một lần ngoài vòng lặp brain.
                             kqs = await asyncio.to_thread(media_gc.sweep_staging, str(STAGING),
                                                           int(mcfg.get("staging_days", 3)))
                             if kqs.get("files"):
-                                print(f"[media gc] staging: dọn {kqs['files']} tệp, "
+                                print(f"[media gc] staging: cleaned {kqs['files']} files, "
                                       f"{kqs['bytes'] // (1024 * 1024)}MB")
                         # The Browser page's "Auto clean files older than 30 days" switch (off by default).
                         _bdays = int(((_scfg.get("browser") or {}).get("auto_clean_days")) or 0)
@@ -23817,7 +23817,7 @@ async def voice_options(brains: int = 1):
                 "openai_voice": v.get("openai_tts_voice") or "alloy",
                 "openai_key_set": bool(m.get("openai_api_key")),
                 "vieneu_voice": v.get("vieneu_voice") or "Mai Anh",
-                "vieneu_voices": _vieneu_voices(v),
+                "vieneu_voices": await asyncio.to_thread(_vieneu_voices, v),
                 "vieneu_url": v.get("vieneu_url") or "http://127.0.0.1:8000",
                 "vieneu_key_set": bool(str(v.get("vieneu_key") or "").strip()),
                 "elevenlabs_voice": v.get("elevenlabs_voice") or "",

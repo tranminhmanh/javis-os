@@ -274,7 +274,8 @@ async def _ask(cfg: dict, prompt: str, cleaner, *, live: bool = False) -> dict:
                 _brain_live[0] += 1
             raw = await run()
         except Exception as e:  # timeout, signed out, network, odd JSON: try the next one
-            print(f"[next_prompt] via {source} failed: {type(e).__name__}", file=sys.stderr)
+            code = getattr(getattr(e, "response", None), "status_code", "")
+            print(f"[next_prompt] via {source} failed: {type(e).__name__}" + (f" ({code})" if code else ""), file=sys.stderr)
             continue
         finally:
             if held:
