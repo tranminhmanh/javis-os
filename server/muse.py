@@ -236,11 +236,63 @@ def _attachment_vault(vault_root=None) -> Path | None:
         return None
 
 
-def format_attachment_markdown(kind: str, rel_path: str) -> str:
+def sniff_audio(raw: bytes) -> str:
+    """Extension of a known audio format from its magic bytes, "" when it is not audio."""
+    if not raw:
+        return ""
+    if raw.startswith(b"ID3") or (len(raw) >= 2 and raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0
+                                  and (raw[1] & 0x06) != 0):
+        return "mp3"   # ID3 tag, or an MPEG audio frame sync (layer bits set, so AAC ADTS 0xFFF1 is not taken)
+    if raw.startswith(b"OggS"):
+        return "ogg"
+    if raw.startswith(b"fLaC"):
+        return "flac"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE":
+        return "wav"
+    if len(raw) >= 12 and raw[4:8] == b"ftyp" and raw[8:11] in (b"M4A", b"M4B"):
+        return "m4a"
+    if len(raw) >= 2 and raw[0] == 0xFF and (raw[1] & 0xF6) == 0xF0:
+        return "aac"
+    return ""
+
+
+# A file Muse hands back is saved as is, except a type Windows would run on a double click.
+_BLOCKED_FILE_EXT = {"exe", "com", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi", "msp",
+                     "scr", "pif", "dll", "lnk", "hta", "cpl", "reg", "jar", "sys", "url", "scf", "appref-ms"}
+_MIME_EXT = {"text/markdown": "md", "text/plain": "txt", "text/csv": "csv", "text/html": "html",
+             "application/json": "json", "application/pdf": "pdf", "application/zip": "zip",
+             "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/wav": "wav", "audio/ogg": "ogg"}
+_SAFE_NAME_RE = re.compile(r"[^\w.\- ()\[\]]+", re.UNICODE)
+
+
+def _safe_file_name(name: str, mime: str = "") -> str:
+    """A plain file name from what Muse called the file: no folders, no odd characters, never empty."""
+    base = re.split(r"[\\/]", str(name or "").strip())[-1]
+    base = _SAFE_NAME_RE.sub("_", base).strip(" ._")[:120]
+    if not base:
+        base = "muse-file"
+    if "." not in base:
+        ext = _MIME_EXT.get(str(mime or "").split(";")[0].strip().lower(), "")
+        if ext:
+            base += "." + ext
+    return base
+
+
+def format_attachment_markdown(kind: str, rel_path: str, name: str = "") -> str:
     rel = str(rel_path or "").replace("\\", "/").lstrip("/")
-    if kind == "video":
-        return f"[{Path(rel).name}]({rel})"
+    label = str(name or "").replace("]", ")").replace("[", "(").strip() or Path(rel).name
+    if kind in ("video", "audio", "file"):
+        return f"[{label}]({rel})"
     return f"![Muse]({rel})"
+
+
+def _failed_attachment_note(a: dict) -> str:
+    label = str(a.get("label") or a.get("name") or a.get("type") or "file")[:120]
+    err = str(a.get("error") or "")[:240]
+    return _say(f"> Muse có gửi file **{label}** nhưng gateway không tải về trọn vẹn được ({err}). "
+                "Bảo Muse gửi lại file đó.",
+                f"> Muse sent the file **{label}** but the gateway could not download it intact ({err}). "
+                "Ask Muse to send it again.")
 
 
 def append_markdown(text: str, blocks) -> str:
@@ -255,20 +307,26 @@ def append_markdown(text: str, blocks) -> str:
 
 async def save_attachments(attachments, request_url: str, auth_header: str = "",
                            vault_root=None, client: httpx.AsyncClient | None = None) -> list:
-    """Download Muse Gateway media attachments into `<vault>/attachments/muse/` and return Markdown embeds."""
-    items = [a for a in (attachments or []) if isinstance(a, dict) and str(a.get("url") or "").strip()]
+    """Download what Muse Gateway attached (image, video, audio such as mp3, any other file such as .md) into
+    `<vault>/attachments/muse/` and return one Markdown line per file. An attachment the gateway marked `failed`
+    (its bytes or SHA-256 did not match what Muse announced) becomes a short note instead of a broken link."""
+    notes = [_failed_attachment_note(a) for a in (attachments or [])
+             if isinstance(a, dict) and str(a.get("status") or "").lower() == "failed"]
+    items = [a for a in (attachments or []) if isinstance(a, dict) and str(a.get("url") or "").strip()
+             and str(a.get("status") or "").lower() != "failed"]
     if not items:
-        return []
+        return notes
     vault = _attachment_vault(vault_root)
     if vault is None:
-        return []
-    urls = []
+        return notes
+    picked, urls = [], []
     for a in items:
         u = str(a["url"]).strip()
         if u not in urls and _same_gateway_file(u, request_url):
             urls.append(u)
+            picked.append(a)
     if not urls:
-        return []
+        return notes
 
     headers = {"Authorization": auth_header} if str(auth_header or "").strip() else {}
     own_client = client is None
@@ -276,7 +334,7 @@ async def save_attachments(attachments, request_url: str, auth_header: str = "",
         timeout=httpx.Timeout(MEDIA_FETCH_TIMEOUT_S, connect=15), follow_redirects=False)
     markdowns = []
     try:
-        for url in urls:
+        for a, url in zip(picked, urls):
             try:
                 async with http.stream("GET", url, headers=headers) as resp:
                     if resp.status_code != 200:
@@ -291,22 +349,51 @@ async def save_attachments(attachments, request_url: str, auth_header: str = "",
                     if too_big or not buf:
                         continue
                 raw = bytes(buf)
-                kind, ext = sniff_media(raw)
-                if not kind or (kind == "image" and len(raw) > MAX_IMAGE_BYTES):
-                    continue
+                want_sha = str(a.get("sha256") or "").strip().lower()
+                if want_sha:
+                    import hashlib
+                    if hashlib.sha256(raw).hexdigest() != want_sha:
+                        markdowns.append(_failed_attachment_note(dict(a, error="SHA-256 mismatch")))
+                        continue
+                declared = str(a.get("type") or "").strip().lower()
+                name = ""
+                if declared == "audio":
+                    ext = sniff_audio(raw)
+                    if not ext:
+                        continue
+                    kind = "audio"
+                    name = _safe_file_name(a.get("name") or a.get("label") or f"muse-audio.{ext}", a.get("mime_type"))
+                elif declared == "file":
+                    kind = "file"
+                    name = _safe_file_name(a.get("name") or a.get("label"), a.get("mime_type"))
+                    ext = name.rsplit(".", 1)[-1].lower() if "." in name else "bin"
+                    if ext in _BLOCKED_FILE_EXT:
+                        markdowns.append(_failed_attachment_note(dict(a, error=f".{ext} is not saved")))
+                        continue
+                else:
+                    kind, ext = sniff_media(raw)
+                    if not kind or (kind == "image" and len(raw) > MAX_IMAGE_BYTES):
+                        continue
+                    if kind == "video":
+                        name = str(a.get("label") or "").strip()
                 folder = _attachments_dir(vault) / MEDIA_SUBDIR
                 folder.mkdir(parents=True, exist_ok=True)
-                fname = f"muse-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}.{ext}"
+                stem = f"muse-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
+                if kind in ("audio", "file"):
+                    keep = name.rsplit(".", 1)[0] if "." in name else name
+                    fname = f"{stem}-{keep[:80]}.{ext}"
+                else:
+                    fname = f"{stem}.{ext}"
                 fpath = folder / fname
                 fpath.write_bytes(raw)
                 rel = os.path.relpath(fpath, vault).replace(os.sep, "/")
-                markdowns.append(format_attachment_markdown(kind, rel))
+                markdowns.append(format_attachment_markdown(kind, rel, name))
             except Exception:  # noqa: BLE001 - one failed attachment never crashes the whole reply
                 continue
     finally:
         if own_client:
             await http.aclose()
-    return markdowns
+    return notes + markdowns
 
 
 IMAGE_RATIOS = ("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3")
@@ -992,9 +1079,260 @@ def openai_reply(data: dict, names, model: str = "", media_markdown=None) -> dic
             "usage": (data or {}).get("usage") or {}}
 
 
+# ---------------------------------------------------------------- one Javis session = one Muse chat (spec v2)
+# Before spec v2 every turn went out with `store: false` and the whole history flattened into one prompt, so the
+# gateway opened a fresh Muse chat each turn and threw it away. Now the first turn of a Javis session opens a stored
+# gateway conversation and its id is kept here; every later turn (and every tool round inside a turn) sends only
+# what is new since Muse's last answer, into the same Muse chat. A turn with no Javis session (a test, a one-off
+# call) stays stateless as before.
+MAX_SESSIONS = 500
+_sess_lock = threading.Lock()
+
+
+def sessions_path() -> Path:
+    if os.getenv("MUSE_SESSIONS_FILE"):
+        return Path(os.getenv("MUSE_SESSIONS_FILE"))
+    try:
+        import config as cfgmod
+        return Path(cfgmod.STATE_DIR) / "muse_sessions.json"
+    except Exception:  # noqa: BLE001
+        return Path(__file__).resolve().parent / "muse_sessions.json"
+
+
+def _load_sessions() -> dict:
+    try:
+        data = json.loads(sessions_path().read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_sessions(data: dict) -> None:
+    if len(data) > MAX_SESSIONS:   # oldest first out; a dropped session only means its next turn opens a new chat
+        keep = sorted(data.items(), key=lambda kv: float((kv[1] or {}).get("at") or 0))[-MAX_SESSIONS:]
+        data = dict(keep)
+    p = sessions_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, p)
+    except OSError:
+        pass
+
+
+def get_session(key: str) -> dict:
+    if not key:
+        return {}
+    with _sess_lock:
+        return dict(_load_sessions().get(key) or {})
+
+
+def put_session(key: str, rec: dict | None) -> None:
+    if not key:
+        return
+    with _sess_lock:
+        data = _load_sessions()
+        if rec:
+            data[key] = dict(rec, at=time.time())
+        else:
+            data.pop(key, None)
+        _save_sessions(data)
+
+
+def session_key(model) -> str:
+    """The Javis session this turn belongs to, plus the model: "" when the turn has none (stateless)."""
+    try:
+        import turn_context
+        turn = turn_context.current() or {}
+    except Exception:  # noqa: BLE001
+        turn = {}
+    sid = str(turn.get("session_id") or "").strip()
+    if not sid and str(turn.get("job") or "").strip():
+        sid = "job:" + str(turn["job"]).strip()
+    return f"{sid}|{model_name(model)}" if sid else ""
+
+
+def _tools_sig(tools) -> str:
+    import hashlib
+    return hashlib.sha256(json.dumps(sorted(tool_names(tools))).encode()).hexdigest()[:16]
+
+
+# ---------------------------------------------------------------- files the user attached (spec v2 7.4)
+_ATTACH_BLOCK_RE = re.compile(r"\[File đính kèm[^\n]*\n(?P<body>.*?)\](?=\s*\n\n|\s*$)", re.S)
+_ATTACH_LINE_RE = re.compile(r"^\s*-\s+(\S.*?)\s*$", re.M)
+MAX_SEND_BYTES = 60 * 1024 * 1024    # the gateway's own cap per file (maxUploadBytes)
+MAX_SEND_FILES = 8
+_SEND_MIME = {".md": "text/markdown", ".txt": "text/plain", ".csv": "text/csv", ".json": "application/json",
+              ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4",
+              ".ogg": "audio/ogg", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+              ".webp": "image/webp", ".gif": "image/gif", ".mp4": "video/mp4", ".webm": "video/webm",
+              ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+              ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              ".zip": "application/zip", ".html": "text/html"}
+
+
+def _send_roots() -> list:
+    """Folders a file may be read from to send to Muse: the Javis install (the chat's staging and the brains in it)
+    and the brain of this turn. A path anywhere else in a message is never read."""
+    roots = [Path(__file__).resolve().parent.parent]
+    try:
+        import turn_context
+        b = str((turn_context.current() or {}).get("brain") or "").strip()
+        if b:
+            roots.append(Path(b).resolve())
+    except Exception:  # noqa: BLE001
+        pass
+    return roots
+
+
+def _file_part(raw_path: str) -> tuple:
+    """(OpenAI file part, "") for a file the user attached, or (None, why not)."""
+    import base64
+    import hashlib
+    name = re.split(r"[\\/]", raw_path.strip().strip('"'))[-1] or "file"
+    try:
+        p = Path(raw_path.strip().strip('"')).expanduser().resolve()
+    except (OSError, ValueError):
+        return None, _say("đường dẫn không đọc được", "unreadable path")
+    if not any(p == r or r in p.parents for r in _send_roots()):
+        return None, _say("nằm ngoài Javis", "outside Javis")
+    if not p.is_file():
+        return None, _say("không còn trên máy", "no longer on this machine")
+    size = p.stat().st_size
+    if size == 0:
+        return None, _say("rỗng (0 byte)", "empty (0 bytes)")
+    if size > MAX_SEND_BYTES:
+        return None, _say(f"nặng {size // (1024 * 1024)} MB, quá giới hạn {MAX_SEND_BYTES // (1024 * 1024)} MB mỗi file "
+                          "của gateway", f"{size // (1024 * 1024)} MB, over the gateway's "
+                          f"{MAX_SEND_BYTES // (1024 * 1024)} MB per file")
+    data = p.read_bytes()
+    mime = _SEND_MIME.get(p.suffix.lower(), "application/octet-stream")
+    part = {"type": "file", "file": {"filename": name, "mime_type": mime,
+                                     "file_data": f"data:{mime};base64," + base64.b64encode(data).decode("ascii")}}
+    part["_sha256"] = hashlib.sha256(data).hexdigest()   # for the log line; stripped before sending
+    return part, ""
+
+
+def attach_files(content, keep_paths: bool = False):
+    """A user message whose text carries the dashboard's "[File đính kèm ...]" block becomes the same message with
+    each listed file sent as real bytes (OpenAI `file` part) and the block cut down to the file names. Muse cannot
+    open C:\\... on this machine, so a local path never goes out in place of the bytes. `keep_paths` keeps each
+    path after its name, for Javis tools Muse may call."""
+    text = _text(content)
+    m = _ATTACH_BLOCK_RE.search(text)
+    if not m:
+        return content
+    parts, names, skipped = [], [], []
+    for raw in _ATTACH_LINE_RE.findall(m.group("body"))[:MAX_SEND_FILES]:
+        name = re.split(r"[\\/]", raw.strip().strip('"'))[-1] or raw
+        part, why = _file_part(raw)
+        if part is None:
+            skipped.append(f"{name} ({why})")
+            continue
+        part.pop("_sha256", None)
+        parts.append(part)
+        names.append(f"{name} ({_say('Javis đọc qua tool', 'Javis tool path')}: {raw.strip()})" if keep_paths else name)
+    if not parts and not skipped:
+        return content
+    lines = []
+    if names:
+        lines.append(_say("[File đính kèm, đã gửi kèm dưới dạng file thật: ", "[Attached files, sent as real files: ")
+                     + "; ".join(names) + "]")
+    if skipped:
+        lines.append(_say("[Không gửi được: ", "[Could not send: ") + "; ".join(skipped) + "]")
+    new_text = (text[:m.start()] + "\n".join(lines) + text[m.end():]).strip()
+    if not parts:
+        return new_text
+    others = [p for p in (content if isinstance(content, list) else []) if isinstance(p, dict) and p.get("type") != "text"]
+    return [{"type": "text", "text": new_text}] + others + parts
+
+
+# ---------------------------------------------------------------- options widgets (spec v2 8.3)
+_WIDGET_TOKEN_RE = re.compile(r"\s*\[\[hatch_widget:widget-[0-9A-Za-z-]+\]\]")
+MAX_CARD_BUTTONS = 4
+
+
+def widgets_markdown(widgets) -> list:
+    """Muse's quick-reply buttons as Javis buttons: a dashboard card (a click sends the option as the owner's next
+    message, which is how Muse expects an answer to its buttons, spec 7.3) plus the options in text for a channel
+    that draws no card."""
+    out = []
+    for w in widgets or []:
+        opts = [str(o).strip() for o in ((w or {}).get("options") or []) if str(o or "").strip()]
+        if not opts:
+            continue
+        card = {"type": "buttons", "buttons": [{"label": o[:60], "reply": o} for o in opts[:MAX_CARD_BUTTONS]]}
+        listing = "\n".join(f"- {o}" for o in opts)
+        out.append(_say("Muse hỏi chọn:", "Muse asks you to pick:") + "\n" + listing + "\n"
+                   + "<!-- JAVIS_CARD: " + json.dumps(card, ensure_ascii=False) + " -->")
+    return out
+
+
+def strip_widget_tokens(text: str) -> str:
+    return _WIDGET_TOKEN_RE.sub("", str(text or "")).rstrip()
+
+
+# ---------------------------------------------------------------- what goes to the gateway each round
+def _delta_message(full: list, tools_changed: str = "") -> dict:
+    """Everything after Muse's last answer, as the one user message a stored conversation takes (the gateway sends
+    only the last message of a continuing chat to Muse). Images and files in those messages ride along as parts."""
+    last_asst = max((i for i, m in enumerate(full) if m.get("role") == "assistant"), default=-1)
+    tail = [m for m in full[last_asst + 1:]] if last_asst >= 0 else [m for m in full if m.get("role") != "system"]
+    texts, parts = [], []
+    if tools_changed:
+        texts.append("[Javis]\n" + tools_changed)
+    for m in tail:
+        t = _text(m.get("content")).strip()
+        if m.get("role") == "system":
+            t = "[Javis]\n" + t if t else ""
+        if t:
+            texts.append(t)
+        if isinstance(m.get("content"), list):
+            parts.extend(p for p in m["content"] if isinstance(p, dict) and p.get("type") != "text")
+    joined = "\n\n".join(texts) or "Continue."
+    return {"role": "user", "content": ([{"type": "text", "text": joined}] + parts) if parts else joined}
+
+
+def build_payload(body: dict, timeout: int, key: str) -> tuple:
+    """(payload, session record or {}, continuing) for one gateway round."""
+    tools = body.get("tools") or []
+    model = model_name(body.get("model"))
+    msgs = list(body.get("messages") or [])
+    for i in range(len(msgs) - 1, -1, -1):          # the newest user message carries the attached files
+        m = msgs[i]
+        if isinstance(m, dict) and m.get("role") == "user":
+            msgs[i] = dict(m, content=attach_files(m.get("content"), keep_paths=bool(tools)))
+            break
+    full = gateway_messages(msgs, tools, body.get("tool_choice"))
+    rec = get_session(key)
+    payload = {"model": model, "stream": False, "timeout": int(timeout)}
+    if rec.get("conversation_id"):
+        sig = _tools_sig(tools)
+        changed = tools_prompt(tools, body.get("tool_choice")) if (tools and sig != rec.get("tools")) else ""
+        delta = _delta_message(full, changed)
+        payload.update(conversation_id=rec["conversation_id"], messages=[delta])
+        seed = json.dumps(delta, ensure_ascii=False, sort_keys=True)
+        continuing = True
+    else:
+        payload["messages"] = full
+        seed = json.dumps(full[-1], ensure_ascii=False, sort_keys=True)
+        continuing = False
+        if not key:
+            payload["store"] = False      # no Javis session: one-off turn, the gateway keeps nothing
+    if key:
+        import hashlib
+        # The same round sent twice (a retry after a dropped connection) gets the same id, so the gateway answers
+        # from its record instead of asking Muse again; the next round of the session has a new count.
+        payload["client_message_id"] = "javis-" + hashlib.sha256(
+            f"{key}|{rec.get('conversation_id', '')}|{int(rec.get('n') or 0)}|{seed}".encode("utf-8")).hexdigest()[:32]
+    return payload, rec, continuing
+
+
 class ToolTextTransport(httpx.AsyncBaseTransport):
     """httpx transport for `engine._cc_tool_loop`: the loop posts an OpenAI request with tools, this sends the
-    gateway a request without them (see the module docstring) and hands the loop an OpenAI answer back."""
+    gateway a request without them (see the module docstring) and hands the loop an OpenAI answer back. Within a
+    Javis session every round goes to the same Muse chat (spec v2)."""
 
     def __init__(self, timeout: float = TURN_TIMEOUT_S):
         self.timeout = float(timeout)
@@ -1006,11 +1344,16 @@ class ToolTextTransport(httpx.AsyncBaseTransport):
             body = {}
         tools = body.get("tools") or []
         model = model_name(body.get("model"))
-        payload = {"model": model, "stream": False, "store": False, "timeout": int(self.timeout),
-                   "messages": gateway_messages(body.get("messages") or [], tools, body.get("tool_choice"))}
+        key = session_key(model)
         headers = {"Authorization": request.headers.get("Authorization", ""), "Content-Type": "application/json"}
         async with httpx.AsyncClient(timeout=httpx.Timeout(self.timeout + 30, connect=15)) as client:
+            payload, rec, continuing = build_payload(body, int(self.timeout), key)
             r = await client.post(str(request.url), headers=headers, json=payload)
+            if r.status_code == 404 and continuing:
+                # The gateway lost the conversation (its data was reset): open a new one with the full history.
+                put_session(key, None)
+                payload, rec, continuing = build_payload(body, int(self.timeout), key)
+                r = await client.post(str(request.url), headers=headers, json=payload)
             if r.status_code != 200:
                 return httpx.Response(r.status_code, content=r.content,
                                       headers={"content-type": r.headers.get("content-type", "application/json")},
@@ -1021,14 +1364,24 @@ class ToolTextTransport(httpx.AsyncBaseTransport):
                 return httpx.Response(502, json={"error": {"message": _say("Muse Gateway trả về thứ không phải JSON.",
                                                                            "Muse Gateway did not answer in JSON.")}},
                                       request=request)
-            attachments = (((data.get("choices") or [{}])[0] or {}).get("message") or {}).get("attachments") or []
+            if key:
+                conv = str(data.get("conversation_id") or payload.get("conversation_id") or "").strip()
+                if conv:
+                    put_session(key, {"conversation_id": conv, "tools": _tools_sig(tools),
+                                      "n": int(rec.get("n") or 0) + 1,
+                                      "muse_session_id": str(data.get("session_id") or rec.get("muse_session_id") or "")})
+            msg = ((data.get("choices") or [{}])[0] or {}).get("message") or {}
+            attachments = msg.get("attachments") or []
             media = await save_attachments(attachments, str(request.url), headers.get("Authorization", ""),
                                            client=client)
+        if isinstance(msg.get("content"), str):
+            msg["content"] = strip_widget_tokens(msg["content"])
         names = tool_names(tools)
         if not media:
-            msg_text = _text((((data.get("choices") or [{}])[0] or {}).get("message") or {}).get("content"))
+            msg_text = _text(msg.get("content"))
             _, parsed_calls = parse_tool_calls(msg_text, names) if names else (msg_text, [])
             if not parsed_calls:
                 media = await rescue_promised_media(body.get("messages") or [], msg_text, str(request.url),
                                                     headers.get("Authorization", ""))
-        return httpx.Response(200, json=openai_reply(data, names, model, media), request=request)
+        extra = list(media or []) + widgets_markdown(msg.get("widgets"))
+        return httpx.Response(200, json=openai_reply(data, names, model, extra), request=request)

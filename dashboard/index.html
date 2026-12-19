@@ -483,6 +483,19 @@
               <!-- ElevenLabs (0.255.0): out of Advanced, right under the list where it was picked. The voice comes
                    from the account by name (/voice/elevenlabs/voices); the raw Voice ID box only shows when the
                    list cannot load. -->
+              <!-- VieNeu (local TTS server, OpenAI-compatible): where the server is and an optional API key. The voice itself is
+                   picked in the list above (group "VieNeu"). -->
+              <div id="vcVieneu" hidden>
+                <div class="qs-field">
+                  <label class="qs-lbl" for="vcVnUrl" data-i18n="settings.vc_vn_url">Dia chi server VieNeu</label>
+                  <input class="js-input" id="vcVnUrl" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://127.0.0.1:8000">
+                </div>
+                <div class="qs-field">
+                  <label class="qs-lbl" for="vcVnKey"><span data-i18n="settings.vc_vn_key">API key (tuy chon)</span> <span class="dim" id="vcVnKeySet" data-i18n="settings.key_set" hidden>(saved)</span></label>
+                  <input class="js-input" id="vcVnKey" type="text" data-secret autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-ph="settings.vc_vn_key_ph" placeholder="De trong neu server VieNeu khong dat key">
+                  <div class="qs-hint" id="vcVnMsg" role="status"></div>
+                </div>
+              </div>
               <div id="vcEleven" hidden>
                 <div class="qs-field">
                   <label class="qs-lbl" for="vcElKey"><span>ElevenLabs API key</span> <button type="button" class="info-i" aria-expanded="false" aria-label="Xem giải thích" title="Xem giải thích" data-i18n-aria="info.more" data-i18n-title="info.more"><i data-ic="info"></i></button> <span class="dim" id="vcElKeySet" data-i18n="settings.key_set" hidden>(đã có - để trống nếu không đổi)</span></label>

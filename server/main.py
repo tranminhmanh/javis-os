@@ -9548,6 +9548,9 @@ def settings_get():
     safe.setdefault("voice", {})
     safe["voice"]["elevenlabs_key"] = ("••••" + vk[-4:]) if vk else ""
     safe["voice"]["elevenlabs_key_set"] = bool(vk)
+    # VieNeu key: same rule, the real value never goes to the browser.
+    safe["voice"]["vieneu_key"] = ""
+    safe["voice"]["vieneu_key_set"] = bool(str((cfg.get("voice", {}) or {}).get("vieneu_key", "") or ""))
     # The tunnel token never leaves the server; Settings reads /remote-access/status instead.
     safe.pop("remote_tunnel", None)
     bt = (cfg.get("backup", {}) or {}).get("token", "")
@@ -9989,6 +9992,13 @@ async def settings_set(section: str = Form(...), data: str = Form("{}")):
         for k in ("openai_tts_voice", "openai_tts_model", "elevenlabs_voice", "vieneu_url", "vieneu_voice"):
             if patch.get(k):
                 v[k] = str(patch[k]).strip()
+        # VieNeu API key (optional): only a non-empty value is stored; "__clear__" removes it.
+        if "vieneu_key" in patch:
+            nk = str(patch.get("vieneu_key") or "").strip()
+            if nk == "__clear__":
+                v.pop("vieneu_key", None)
+            elif nk:
+                v["vieneu_key"] = nk
         # 0.298.0: the Edge voice is kept here too, not only in one browser's localStorage. Before, a voice
         # picked on the laptop never reached the phone (it kept its old voice) nor the voice notes.
         if "edge_voice" in patch and voice_note.valid_edge_voice(patch.get("edge_voice")):
@@ -22758,9 +22768,51 @@ async def _tts_vieneu(text: str, cfg: dict) -> bytes:
     payload = {"model": "vieneu-v3-turbo", "voice": v.get("vieneu_voice") or "Mai Anh",
                "input": text, "response_format": "wav"}
     async with httpx.AsyncClient(timeout=120) as client:
-        r = await client.post(f"{base}/v1/audio/speech", json=payload)
+        r = await client.post(f"{base}/v1/audio/speech", json=payload, headers=_vieneu_headers(v))
         r.raise_for_status()
         return r.content
+
+
+def _vieneu_headers(v: dict) -> dict:
+    """VieNeu runs on the local machine without a key by default; a key (when the owner sets one for a
+    server behind a proxy) goes out as a Bearer token."""
+    key = str((v or {}).get("vieneu_key") or "").strip()
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+async def _tts_vieneu_stream(text: str, cfg: dict):
+    """Streaming twin of _tts_vieneu: returns (first_chunk, async generator of the rest). The request is
+    opened and the first bytes read BEFORE the response starts, so a refused request (server down, 429)
+    raises here and /tts can answer with a real error instead of a broken audio stream."""
+    import httpx
+    v = cfg.get("voice", {}) or {}
+    base = (v.get("vieneu_url") or "http://127.0.0.1:8000").rstrip("/")
+    payload = {"model": "vieneu-v3-turbo", "voice": v.get("vieneu_voice") or "Mai Anh",
+               "input": text, "response_format": "wav"}
+    client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=5))
+    try:
+        req = client.build_request("POST", f"{base}/v1/audio/speech", json=payload, headers=_vieneu_headers(v))
+        resp = await client.send(req, stream=True)
+        resp.raise_for_status()
+        it = resp.aiter_bytes(8192)
+        first = b""
+        async for chunk in it:
+            if chunk:
+                first = chunk
+                break
+    except Exception:
+        await client.aclose()
+        raise
+
+    async def _rest():
+        try:
+            async for chunk in it:
+                yield chunk
+        finally:
+            await resp.aclose()
+            await client.aclose()
+
+    return first, _rest()
 
 
 async def _tts_elevenlabs(text: str, cfg: dict) -> bytes:
@@ -22810,9 +22862,15 @@ async def tts(
         elif provider == "elevenlabs":
             audio = await _tts_elevenlabs(text, cfg)
         elif provider == "vieneu":
-            audio = await _tts_vieneu(text, cfg)
-            if audio:
-                return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-cache"})
+            first, rest = await _tts_vieneu_stream(text, cfg)
+            if not first:
+                raise RuntimeError("VieNeu returned no audio")
+
+            async def _body():
+                yield first
+                async for chunk in rest:
+                    yield chunk
+            return StreamingResponse(_body(), media_type="audio/wav", headers=_stream_headers)
         else:
             return await _edge_streaming()
     except Exception as e:
@@ -23105,11 +23163,40 @@ async def voice_options(brains: int = 1):
                 "edge_voice": v.get("edge_voice") or "",
                 "openai_voice": v.get("openai_tts_voice") or "alloy",
                 "openai_key_set": bool(m.get("openai_api_key")),
+                "vieneu_voice": v.get("vieneu_voice") or "Mai Anh",
+                "vieneu_voices": _vieneu_voices(v),
+                "vieneu_url": v.get("vieneu_url") or "http://127.0.0.1:8000",
+                "vieneu_key_set": bool(str(v.get("vieneu_key") or "").strip()),
                 "elevenlabs_voice": v.get("elevenlabs_voice") or "",
                 "elevenlabs_model": v.get("elevenlabs_model") or "",
                 "elevenlabs_models": _eleven_models(),
                 "elevenlabs_key_set": bool(str(v.get("elevenlabs_key") or "").strip())},
     }
+
+
+_VIENEU_VOICES_CACHE: dict = {"at": 0.0, "url": "", "data": []}
+
+
+def _vieneu_voices(v: dict) -> list:
+    """Preset voices of the local VieNeu-TTS server for the settings dropdown. [] when the server is
+    not reachable (the dropdown then hides the VieNeu group). Cached 60 s so opening the page stays quick."""
+    import time as _t
+    url = (v.get("vieneu_url") or "http://127.0.0.1:8000").rstrip("/")
+    c = _VIENEU_VOICES_CACHE
+    if c.get("key") == (v.get("vieneu_key") or "") and c["url"] == url and _t.time() - c["at"] < 60:
+        return c["data"]
+    data: list = []
+    try:
+        import httpx
+        r = httpx.get(f"{url}/v1/voices", timeout=1.5, headers=_vieneu_headers(v))
+        r.raise_for_status()
+        data = [{"id": x.get("id"), "name": x.get("name") or x.get("id"),
+                 "description": x.get("description") or "", "gender": x.get("gender") or ""}
+                for x in (r.json().get("data") or []) if x.get("id")]
+    except Exception:
+        data = []
+    c.update(at=_t.time(), url=url, data=data, key=(v.get("vieneu_key") or ""))
+    return data
 
 
 def _eleven_models() -> list:

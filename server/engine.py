@@ -1517,10 +1517,35 @@ async def muse_stream(api_key, model, messages, reasoning="off"):
     last message from the user (muse.gateway_messages folds trailing notes into one). The requested model is sent as
     is, the gateway's default only when none was given (#1945)."""
     import muse
-    async for ev in _openai_compat_stream(muse_chat_url(), "Muse", api_key or "none", muse.model_name(model),
-                                          muse.gateway_messages(messages), "off", False,
-                                          timeout_s=muse.TURN_TIMEOUT_S):
-        yield ev
+    # Spec v2 (18/12/2026): through muse.ToolTextTransport with no tools, so a plain chat turn also stays in one Muse
+    # chat per Javis session, sends attached files as bytes, and gets mp3/.md files and Muse's buttons back. The
+    # gateway builds the whole answer before it streams anything, so nothing is lost by asking for it in one piece.
+    use = muse.model_name(model)
+    headers = {"Authorization": f"Bearer {api_key or 'none'}", "Content-Type": "application/json"}
+    try:
+        async with httpx.AsyncClient(transport=muse.ToolTextTransport(),
+                                     timeout=httpx.Timeout(muse.TURN_TIMEOUT_S + 60, connect=15)) as client:
+            r = await client.post(muse_chat_url(), headers=headers, json={"model": use, "messages": messages})
+    except Exception as e:  # noqa: BLE001
+        yield ev_loi_exc(_c("Muse lỗi", "Muse error"), e)
+        return
+    if r.status_code != 200:
+        yield ev_loi_http("Muse", r.status_code, r.text, r.headers)
+        return
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    msg = ((data.get("choices") or [{}])[0] or {}).get("message") or {}
+    content = msg.get("content") or ""
+    if content:
+        yield {"type": "text", "content": content}
+    u = data.get("usage") or {}
+    if u:
+        yield {"type": "usage", "input": u.get("prompt_tokens", 0), "output": u.get("completion_tokens", 0)}
+    if not content:
+        yield {"type": "error", "content": _c("Muse trả về rỗng. Thử model khác.",
+                                              "Muse returned nothing. Try another model.")}
 
 
 async def muse_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools, mcp_route):

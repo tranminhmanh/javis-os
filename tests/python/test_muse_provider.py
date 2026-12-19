@@ -255,6 +255,9 @@ class _Gw(BaseHTTPRequestHandler):
                                                "url": f"http://127.0.0.1:{self.server.server_address[1]}/files/cat.webp?sig=8"}})
         if self.path == "/v1/chat/completions":
             STATE["chat"].append(b)
+            if STATE.get("v2"):
+                code, obj = STATE["v2"](b)
+                return self._json(code, obj)
             custom = STATE.get("media_reply")
             if custom:
                 if b.get("stream"):
@@ -557,6 +560,199 @@ out_outside = asyncio.run(muse.generate_media(
     "image", "cat", reference_image="../outside.png", vault_root=gen_brain,
     mcfg={"muse_base": GW, "muse_key": KEY}))
 check("reference_image outside the brain is refused", out_outside.get("ok") is False, out_outside)
+
+# ─────────── 6. Spec v2 (18/12/2026): one Muse chat per Javis session, files both ways, buttons ───────────
+import base64  # noqa: E402
+import hashlib  # noqa: E402
+
+os.environ["MUSE_SESSIONS_FILE"] = os.path.join(tempfile.mkdtemp(prefix="muse-sess-"), "muse_sessions.json")
+V2 = {"convs": {}, "n": 0, "reply": None}
+
+
+def _v2(b):
+    """A gateway that keeps conversations like muse-gateway 0.1.0-javis2: 404 for one it does not know."""
+    cid = b.get("conversation_id") or ""
+    if cid and cid not in V2["convs"]:
+        return 404, {"error": {"message": "không có cuộc hội thoại " + cid}}
+    if not cid and b.get("store") is not False:
+        V2["n"] += 1
+        cid = f"conv{V2['n']}"
+        V2["convs"][cid] = []
+    if cid:
+        V2["convs"][cid].append(b)
+    msg = {"role": "assistant", "content": "ok", "attachments": [], "widgets": []}
+    if callable(V2["reply"]):
+        msg.update(V2["reply"](b))
+    return 200, {"id": "v2", "choices": [{"index": 0, "message": msg, "finish_reason": "stop"}],
+                 "conversation_id": cid if b.get("store") is not False else "", "session_id": "muse-" + cid}
+
+
+STATE["v2"] = _v2
+v2_brain = tempfile.mkdtemp(prefix="javis-muse-v2-")
+tok_v2 = turn_context.bind({"kenh": "dashboard", "la_chu": True, "brain": v2_brain, "session_id": "sess-A"})
+try:
+    # 6a. First turn opens a stored conversation, the next turn continues it with only the new message.
+    STATE["chat"].clear()
+    h1 = [{"role": "system", "content": "You are Javis."}, {"role": "user", "content": "Xin chào"}]
+    asyncio.run(_collect(engine.muse_stream(KEY, "", h1)))
+    first = STATE["chat"][-1]
+    check("v2: first turn of a session has no conversation_id and is stored",
+          "conversation_id" not in first and first.get("store") is not False and len(first["messages"]) >= 2, first)
+    rec = muse.get_session("sess-A|" + muse.MODEL)
+    check("v2: the session remembers its Muse conversation", rec.get("conversation_id") == "conv1"
+          and rec.get("muse_session_id") == "muse-conv1", rec)
+    h2 = h1 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "Kể tiếp đi"}]
+    asyncio.run(_collect(engine.muse_stream(KEY, "", h2)))
+    second = STATE["chat"][-1]
+    check("v2: the next turn goes to the same conversation with only the new message",
+          second.get("conversation_id") == "conv1" and len(second["messages"]) == 1
+          and second["messages"][0] == {"role": "user", "content": "Kể tiếp đi"}, second)
+    check("v2: no new Muse chat was opened", V2["n"] == 1 and len(V2["convs"]["conv1"]) == 2, V2["n"])
+    check("v2: every round carries a client_message_id, a new one per round",
+          first.get("client_message_id") and second.get("client_message_id")
+          and first["client_message_id"] != second["client_message_id"])
+    p1 = muse.build_payload({"messages": h2 + [{"role": "assistant", "content": "ok"},
+                                               {"role": "user", "content": "x"}]}, 60, "sess-A|" + muse.MODEL)[0]
+    p2 = muse.build_payload({"messages": h2 + [{"role": "assistant", "content": "ok"},
+                                               {"role": "user", "content": "x"}]}, 60, "sess-A|" + muse.MODEL)[0]
+    check("v2: the same round retried keeps its client_message_id", p1["client_message_id"] == p2["client_message_id"])
+
+    # 6b. Another Javis session gets its own Muse chat.
+    tok_b = turn_context.bind({"kenh": "dashboard", "la_chu": True, "brain": v2_brain, "session_id": "sess-B"})
+    try:
+        asyncio.run(_collect(engine.muse_stream(KEY, "", [{"role": "user", "content": "Phiên khác"}])))
+    finally:
+        turn_context.reset(tok_b)
+    check("v2: another session opens its own conversation", V2["n"] == 2
+          and muse.get_session("sess-B|" + muse.MODEL).get("conversation_id") == "conv2")
+
+    # 6c. The gateway lost the conversation: one retry with the full history into a new one.
+    V2["convs"].pop("conv1")
+    STATE["chat"].clear()
+    h3 = h2 + [{"role": "assistant", "content": "ok"}, {"role": "user", "content": "Còn nữa không?"}]
+    evs3 = asyncio.run(_collect(engine.muse_stream(KEY, "", h3)))
+    check("v2: a lost conversation is reopened with the full history, no error",
+          len(STATE["chat"]) == 2 and STATE["chat"][0].get("conversation_id") == "conv1"
+          and "conversation_id" not in STATE["chat"][1] and len(STATE["chat"][1]["messages"]) > 1
+          and not [e for e in evs3 if e.get("type") == "error"]
+          and muse.get_session("sess-A|" + muse.MODEL).get("conversation_id") == "conv3", STATE["chat"])
+
+    # 6d. Tool rounds of one turn stay in the session's chat; round 2 sends only the tool result.
+    tok_t = turn_context.bind({"kenh": "dashboard", "la_chu": True, "brain": v2_brain, "session_id": "sess-T"})
+    V2["reply"] = lambda b: {"content": (
+        "The file says: hello from the brain" if "[tool result: javis_read_file]" in json.dumps(b["messages"], ensure_ascii=False)
+        else '<tool_calls>[{"name": "javis_read_file", "arguments": {"path": "notes/a.md"}}]</tool_calls>')}
+    STATE["chat"].clear()
+    CALLED.clear()
+    try:
+        evs_t = asyncio.run(_collect(engine.muse_chat_with_mcp(
+            KEY, "", [{"role": "user", "content": "What is in notes/a.md?"}], "off", TOOLS,
+            {"javis_read_file": {"call": _read}})))
+    finally:
+        turn_context.reset(tok_t)
+        V2["reply"] = None
+    fin_t = "".join(e.get("content", "") for e in evs_t if e.get("type") == "text")
+    check("v2: the tool loop still works inside a session", CALLED == [{"path": "notes/a.md"}]
+          and "hello from the brain" in fin_t, (CALLED, fin_t))
+    check("v2: round 2 continues the same chat with only the tool result",
+          len(STATE["chat"]) == 2 and "conversation_id" not in STATE["chat"][0]
+          and bool(STATE["chat"][1].get("conversation_id")) and len(STATE["chat"][1]["messages"]) == 1
+          and str(STATE["chat"][1]["messages"][0]["content"]).startswith("[tool result: javis_read_file]"),
+          STATE["chat"][1:] if len(STATE["chat"]) > 1 else STATE["chat"])
+
+    # 6e. An attached file goes to Muse as bytes, never as a path on this machine.
+    md_bytes = "# Ghi chú\nNội dung thật của file.\n".encode("utf-8")
+    att_path = os.path.join(v2_brain, "attachments", "ghi-chu.md")
+    os.makedirs(os.path.dirname(att_path), exist_ok=True)
+    with open(att_path, "wb") as f:
+        f.write(md_bytes)
+    outside = os.path.join(tempfile.mkdtemp(prefix="muse-outside-"), "secret.txt")
+    with open(outside, "w", encoding="utf-8") as f:
+        f.write("secret")
+    ask = (f"[File đính kèm để ĐỌC (đường dẫn):\n- {att_path}\n- {outside}\n"
+           f"Mặc định: chỉ đọc file rồi trả lời, KHÔNG tự lưu đi đâu.]\n\nTóm tắt file này")
+    STATE["chat"].clear()
+    asyncio.run(_collect(engine.muse_stream(KEY, "", [{"role": "user", "content": ask}])))
+    sent = STATE["chat"][-1]["messages"][-1]["content"]
+    fparts = [p_ for p_ in sent if isinstance(p_, dict) and p_.get("type") == "file"] if isinstance(sent, list) else []
+    sent_text = "".join(p_.get("text", "") for p_ in sent if isinstance(p_, dict) and p_.get("type") == "text") \
+        if isinstance(sent, list) else str(sent)
+    check("v2: the attached .md goes as a file part with its real bytes",
+          len(fparts) == 1 and fparts[0]["file"]["filename"] == "ghi-chu.md"
+          and base64.b64decode(fparts[0]["file"]["file_data"].split(",", 1)[1]) == md_bytes, sent)
+    check("v2: no local path reaches Muse, the user's words stay", v2_brain not in json.dumps(sent, ensure_ascii=False)
+          and outside not in json.dumps(sent, ensure_ascii=False) and "Tóm tắt file này" in sent_text, sent_text)
+    check("v2: a file outside Javis is not read, and the owner is told", "secret.txt" in sent_text
+          and len(fparts) == 1, sent_text)
+
+    # 6f. Files Muse sends back: mp3 and .md saved, a failed or mismatched or runnable file reported, not saved.
+    MP3 = b"ID3\x04\x00\x00\x00\x00\x00\x00" + b"\xff\xfb\x90\x00" + b"\x00" * 64
+    MD = "# Báo cáo\nGateway đã nhận đủ.\n".encode("utf-8")
+    STATE["files"].update({"song.mp3": (MP3, "audio/mpeg"), "report.md": (MD, "text/markdown"),
+                           "tool.exe": (b"MZ\x90\x00", "application/octet-stream"),
+                           "bad.md": (b"changed", "text/markdown")})
+    V2["reply"] = lambda b: {"content": "Đây là bài nhạc và báo cáo.", "attachments": [
+        {"type": "audio", "url": f"{GW}/files/song.mp3?sig=1", "name": "bai-hat.mp3", "status": "verified",
+         "sha256": hashlib.sha256(MP3).hexdigest(), "mime_type": "audio/mpeg"},
+        {"type": "file", "url": f"{GW}/files/report.md?sig=2", "name": "bao-cao.md", "status": "verified",
+         "sha256": hashlib.sha256(MD).hexdigest(), "mime_type": "text/markdown"},
+        {"type": "file", "url": f"{GW}/files/tool.exe?sig=3", "name": "tool.exe", "status": "verified"},
+        {"type": "file", "url": f"{GW}/files/bad.md?sig=4", "name": "bad.md", "status": "verified",
+         "sha256": "0" * 64},
+        {"type": "audio", "label": "lost.mp3", "status": "failed", "error": "byte mismatch after 3 tries"},
+    ]}
+    try:
+        evs_f = asyncio.run(_collect(engine.muse_stream(KEY, "", [{"role": "user", "content": "Gửi nhạc"}])))
+    finally:
+        V2["reply"] = None
+    ans_f = "".join(e.get("content", "") for e in evs_f if e.get("type") == "text")
+    mdir = os.path.join(v2_brain, "attachments", "muse")
+    saved_f = sorted(os.listdir(mdir)) if os.path.isdir(mdir) else []
+    mp3s = [x for x in saved_f if x.endswith(".mp3")]
+    mds = [x for x in saved_f if x.endswith(".md")]
+    check("v2: the mp3 Muse made is saved with its bytes intact",
+          len(mp3s) == 1 and open(os.path.join(mdir, mp3s[0]), "rb").read() == MP3, saved_f)
+    check("v2: the .md file Muse made is saved with its bytes intact",
+          len(mds) == 1 and "bao-cao" in mds[0] and open(os.path.join(mdir, mds[0]), "rb").read() == MD, saved_f)
+    check("v2: a runnable .exe and a SHA-256 mismatch are never saved",
+          not any(x.endswith(".exe") for x in saved_f) and len(mds) == 1, saved_f)
+    check("v2: the answer links both files", "[bai-hat.mp3](attachments/muse/" in ans_f
+          and "[bao-cao.md](attachments/muse/" in ans_f, ans_f)
+    check("v2: a failed download is reported in words, not as a broken link",
+          "lost.mp3" in ans_f and "byte mismatch" in ans_f and "bad.md" in ans_f and "tool.exe" in ans_f, ans_f)
+
+    # 6g. Muse's quick-reply buttons become Javis buttons; the widget token never shows.
+    wid = "widget-e52a52fa-7e9c-4850-9d94-62c2aa48b1cc"
+    V2["reply"] = lambda b: {"content": f"Kết quả thế nào? [[hatch_widget:{wid}]]", "widgets": [
+        {"widget_id": wid, "kind": "option", "source": "line",
+         "options": ["Gateway đã nhận đủ nút và file .md", "Gateway vẫn thiếu nút hoặc file .md"]},
+        {"widget_id": "widget-0000", "kind": "option", "source": "missing", "options": []}]}
+    try:
+        evs_w = asyncio.run(_collect(engine.muse_stream(KEY, "", [{"role": "user", "content": "Hỏi tôi"}])))
+    finally:
+        V2["reply"] = None
+    ans_w = "".join(e.get("content", "") for e in evs_w if e.get("type") == "text")
+    card_raw = ans_w.split("<!-- JAVIS_CARD: ", 1)[-1].split(" -->", 1)[0] if "JAVIS_CARD" in ans_w else "{}"
+    card = json.loads(card_raw)
+    check("v2: the widget token is removed from the text", "hatch_widget" not in ans_w and "Kết quả thế nào?" in ans_w,
+          ans_w)
+    check("v2: Muse's options become a buttons card that replies with the option's words",
+          card.get("type") == "buttons" and [b_["reply"] for b_ in card.get("buttons", [])]
+          == ["Gateway đã nhận đủ nút và file .md", "Gateway vẫn thiếu nút hoặc file .md"], ans_w)
+    check("v2: the options are also listed in text", "- Gateway vẫn thiếu nút hoặc file .md" in ans_w, ans_w)
+finally:
+    STATE.pop("v2", None)
+    turn_context.reset(tok_v2)
+
+# 6h. No Javis session: stateless as before, the gateway keeps nothing.
+STATE["chat"].clear()
+STATE["v2"] = _v2
+try:
+    asyncio.run(_collect(engine.muse_stream(KEY, "", [{"role": "user", "content": "một lần"}])))
+finally:
+    STATE.pop("v2", None)
+check("v2: a turn with no session stays stateless (store false, no client id)",
+      STATE["chat"][-1].get("store") is False and "client_message_id" not in STATE["chat"][-1], STATE["chat"][-1])
 
 _srv.shutdown()
 print()
