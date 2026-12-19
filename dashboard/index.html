@@ -91,7 +91,7 @@
   <!-- Biến --ic-* cho icon dùng trong content: của CSS. Phải đứng TRƯỚC style.css
        vì style.css tham chiếu các biến này. -->
   <link rel="stylesheet" href="/static/vendor/lucide-icons.css?v=1">
-  <link rel="stylesheet" href="/static/style.css?v=189">
+  <link rel="stylesheet" href="/static/style.css?v=190">
   <link rel="stylesheet" href="/static/pin-bar.css?v=1">
   <link rel="stylesheet" href="/static/console.css?v=151">
   <!-- Áp tông đã lưu TRƯỚC khi vẽ để không nháy tối rồi mới đổi sang sáng.
@@ -1148,11 +1148,21 @@
   <script src="/static/loi-may-khach.js?v=1"></script>
   <!-- Gộp các lượt đọc trùng nhau lúc mở app (fetch-gop.js, 0.416.0). Đứng trước mọi file gọi máy chủ. -->
   <script src="/static/fetch-gop.js?v=2"></script>
+  <!-- Who is signed in, the owner or another account (account-mode.js, E2). Right after fetch-gop.js and before every
+       file that calls the server: a member's page never sends an owner route (2026-12-17). -->
+  <script src="/static/account-mode.js?v=2"></script>
   <!-- Recently opened chats kept in this browser for an instant first paint (chat-cache.js, 2026-11-08). Before app.js. -->
   <script src="/static/chat-cache.js?v=1"></script>
   <!-- Code của từng trang nạp khi cần (nap-cham.js, 0.417.0): các file LỚN chỉ một trang dùng không còn chặn lúc mở app.
-       Nhóm nào trang nào cần: console.js renderPage. Trang rảnh thì nạp nốt ở nền theo đúng thứ tự dưới đây. -->
+       The console waits for a page's groups. Idle loading favors recent and common pages. -->
   <script id="javis-lazy" type="application/json">{
+ "planacct": [
+  "/static/plan-account.js?v=1"
+ ],
+ "visuals": [
+  "/static/chat-card.js?v=3",
+  "/static/chat-controls.js?v=1"
+ ],
  "setup": [
   "/static/setup.css?v=3",
   "/static/setup.js?v=3"
@@ -1231,6 +1241,10 @@
   "/static/resources.css?v=3",
   "/static/resources.js?v=3"
  ],
+ "account": [
+  "/static/member-account.css?v=1",
+  "/static/member-account.js?v=1"
+ ],
  "models": [
   "/static/provider-presets.js?v=1",
   "/static/cli-updates.js?v=1",
@@ -1269,6 +1283,9 @@
  "folderdl": [
   "/static/folder-download.js?v=1"
  ],
+ "remote": [
+  "/static/remote-access.js?v=2"
+ ],
  "settings": [
   "/static/console-settings.js?v=2"
  ],
@@ -1278,7 +1295,9 @@
 }</script>
   <script src="/static/nap-cham.js?v=1"></script>
   <script src="/static/auto-domain.js?v=1"></script>
-  <script src="/static/i18n/index.js?v=2"></script>
+  <script src="/static/i18n/index.js?v=3"></script>
+  <!-- E2 (2026-12-17): the plugins' items in the side menu. -->
+  <script src="/static/rail-layout.js?v=1"></script>
   <!-- Start-up screen logic (2026-11-09): right after the dictionary, before the page modules. -->
   <script src="/static/boot-splash.js?v=1"></script>
   <script src="/static/vendor/lucide-icons.js?v=20"></script>
@@ -1336,7 +1355,7 @@
        diện. Phải nạp TRƯỚC app.js (sendMessage gọi window.JavisLenh) và SAU chat-slash.js (đọc menu). -->
   <script src="/static/chat-goal.js?v=1"></script>
   <script src="/static/chat-lenh.js?v=3"></script>
-  <script src="/static/chat-acts.js?v=7"></script>
+  <script src="/static/chat-acts.js?v=8"></script>
   <script src="/static/chat-suggest.js?v=4"></script>
   <!-- One POST /upload with progress and stall watch, shared by the main chat and the Team chat (app.js, teams.js). -->
   <script src="/static/chat-upload.js?v=1"></script>
@@ -1366,7 +1385,7 @@
   <script src="/static/chat-viec.js?v=8"></script>
   <script src="/static/chat-nho.js?v=1"></script>
   <script src="/static/chat-doi.js?v=1"></script>
-  <script src="/static/chat-card.js?v=2"></script>
+  <script src="/static/chat-card-loader.js?v=1"></script>
   <script src="/static/chat-resonance.js?v=4"></script>
   <script src="/static/resonance-agent.js?v=5"></script>
   <!-- Voice V1: khối ngữ cảnh giao diện + bộ nhận lệnh ui_action, nạp TRƯỚC app.js. -->
@@ -1392,8 +1411,8 @@
   <!-- Models page usage order (0.351.0): drag, swap, popover placement. console.js calls window.JavisModelsOrder. -->
   <script src="/static/models-order.js?v=1"></script>
   <script src="/static/provider-logos.js?v=1"></script>
-  <script src="/static/plan-limit.js?v=3"></script>
-  <script src="/static/model-picker.js?v=21"></script>
+  <script src="/static/plan-limit.js?v=4"></script>
+  <script src="/static/model-picker.js?v=22"></script>
   <script src="/static/composer-plus.js?v=4"></script>
   <script src="/static/composer-folder.js?v=4"></script>
   <script src="/static/github-connect.js?v=7"></script>
@@ -1401,11 +1420,10 @@
        (2026-12-13): only that page draws it. -->
   <script src="/static/branding.js?v=11"></script>
   <script src="/static/quick-settings.js?v=11"></script>
-  <script src="/static/remote-access.js?v=2"></script>
   <script src="/static/chat-zoom.js?v=6"></script>
-  <script src="/static/brains-ui.js?v=11"></script>
+  <script src="/static/brains-ui.js?v=12"></script>
   <!-- Brain picker drawn by Javis over #graphSource (0.431.0): after brains-ui.js and app.js. -->
-  <script src="/static/brain-picker.js?v=3"></script>
+  <script src="/static/brain-picker.js?v=4"></script>
   <!-- One Reorder box (drag or arrows) for projects, pinned chats and tags (0.454.0). Before sessions-ui.js. -->
   <script src="/static/reorder-dialog.js?v=2"></script>
   <!-- One roomy box to write or fix a short text (notes, lessons, document descriptions). Before sessions-ui.js and
@@ -1450,7 +1468,7 @@
   <!-- login-vault.js (the Cookies page) loads with the lazy group "logins" (2026-12-13). -->
   <!-- messenger-connect.js loads with the lazy group "packs" (2026-11-23): only the Apps page draws it. -->
   <script src="/static/voice-catalog.js?v=1"></script>
-  <script src="/static/console.js?v=222"></script>
+  <script src="/static/console.js?v=223"></script>
   <script src="/static/mobile-chat.js?v=17"></script>
   <script src="/static/brain-view.js?v=1"></script>
   <script src="/static/push.js?v=5"></script>

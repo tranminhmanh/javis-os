@@ -73,8 +73,7 @@
   }
 
   /* Trả về danh sách file mà NỘI DUNG đang chạy khác nội dung máy chủ. */
-  function doLech(m) {
-    var ds = Object.keys(m.assets || {});
+  function doLech(m, ds) {
     if (!ds.length) return Promise.resolve([]);
     var ver = encodeURIComponent(m.version || "0");
     return Promise.all(ds.map(function (rel) {
@@ -227,9 +226,31 @@
   var daThu = false;
   try { daThu = sessionStorage.getItem(KHOA_DA_TAI) === "1"; } catch (e) { /* noop */ }
 
+  function assetPath(url) { return url.split("?")[0].replace(/^\/static\//, ""); }
+
+  // Check each on-demand asset once per content hash, independently of the shell marker.
+  window.JavisCheckLazyAsset = function (url) {
+    var rel = assetPath(url), hash = (m.assets || {})[rel];
+    if (!hash) return;
+    var key = "javis.checked." + rel;
+    try { if (localStorage.getItem(key) === hash) return; } catch (e) {}
+    var file = "/static/" + rel + "?v=" + encodeURIComponent(hash);
+    taiNhuTrang(file).then(function (buf) {
+      if (!buf) return;
+      if (crc32(new Uint8Array(buf)) !== hash) { baoChayBanCu([rel], daThu); return; }
+      try { localStorage.setItem(key, hash); } catch (e) {}
+    });
+  };
+
   function kiemNoiDung() {
     if (daDo()) return;
-    doLech(m).then(function (ds) {
+    // A full manifest scan would fetch every lazy group, including pages never opened.
+    var lazy = new Set();
+    try {
+      var groups = JSON.parse(document.getElementById("javis-lazy").textContent);
+      Object.values(groups).flat().forEach(function (url) { lazy.add(assetPath(url)); });
+    } catch (e) { /* old dashboard */ }
+    doLech(m, Object.keys(m.assets || {}).filter(function (key) { return !lazy.has(key); })).then(function (ds) {
       ghiDaDo(!ds.length);
       if (!ds.length) {
         try { sessionStorage.removeItem(KHOA_DA_TAI); } catch (e) { /* noop */ }
@@ -249,6 +270,7 @@
    * họ vừa bấm cập nhật ở tab khác). */
   var daBao = false;
   function kiemPhienBan() {
+    // A member's page asks too (2026-12-17): /app-version is a member route, it holds what the page itself carries.
     if (daBao || document.hidden) return;
     fetch("/app-version", { credentials: "same-origin", cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -293,6 +315,7 @@
   // Đăng ký service worker cho mọi người (trước đây chỉ khi bật thông báo đẩy), để có đường lùi ở trên. Chỉ chạy trong
   // ngữ cảnh an toàn (https hay localhost); trên http theo IP thì trình duyệt không cho, bỏ qua lặng lẽ.
   try {
+    // A member's page too (2026-12-17): /sw.js is a member route, a static file with nothing of the owner's.
     if ("serviceWorker" in navigator && window.isSecureContext) {
       window.addEventListener("load", function () {
         setTimeout(function () { navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {}); }, 3000);

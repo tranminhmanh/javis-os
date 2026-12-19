@@ -31,9 +31,10 @@ The protocol (JSON-RPC 2.0, one JSON object per line on stdin and stdout), as ag
 - session/prompt {sessionId, prompt: [{type: "text", text}]} -> session/update notifications, then the reply
   {stopReason, usage: {inputTokens, outputTokens, cachedReadTokens, thoughtTokens, totalTokens}} for THIS turn
   (inputTokens leaves the cached part out). The notification usage_update.used is the thread's size.
-- `--dangerously-skip-permissions` approves every tool. Without it (`--sandbox` for suggest), agy 1.5.15 still wrote a
-  file without asking; a session/request_permission that does come is answered here: allow on full/auto, reject
-  otherwise.
+- `--dangerously-skip-permissions` approves every tool. Without it, agy reads and writes inside its working folder and
+  the system temp folder without asking and sends session/request_permission for anything else (measured on 1.5.32,
+  D9, 2026-12-16: HOME, the state folder, a folder next to its own, every shell command). That request is answered
+  here: allow on full/auto, reject otherwise. `--sandbox` changed nothing measurable, and 1.5.32 no longer lists it.
 - EOF on stdin ends the process.
 
 Same contract as agy_warm.run, so main.py does not know which one served the turn, plus one event: `thinking`. The
@@ -43,9 +44,11 @@ issue #2314), on this path only. A bot turn is held to the bot's own access on t
   server with none (mcp_null_server.py), plus that empty server under the name of every server in the HOME config,
   which agy loads on its own and which holds the owner's hub and the owner's own servers (bot_servers);
 - every permission request is rejected unless it is a call to that "javis" (BOT_POLICY), and the process runs with
-  `--sandbox`, never `--dangerously-skip-permissions`, in an empty folder of its own;
-- agy 1.5.15 runs some tools without asking, so any step that is not a "javis" call ends the turn at once (the
-  tripwire): the turn is cancelled, the process stopped, its text dropped, and `cli.bot_tripped` names the step;
+  `--sandbox` when agy lists it, never `--dangerously-skip-permissions`, in an empty folder of its own, with TMPDIR
+  inside that folder (antigravity_cli.bot_temp_env), so the folder is the one place agy reaches without asking;
+- agy still runs file steps in that folder without asking, so any step that is not a "javis" call ends the turn at
+  once (the tripwire): the turn is cancelled, the process stopped, its text dropped, and `cli.bot_tripped` names the
+  step. On 1.5.32 the step's first notice comes under 10 ms before it completes;
 - no warm process, no resumed thread, and no stream-json or one-shot fallback, which would load HOME's servers as
   they are. Anything that fails before the message is sent
 raises agy_warm.Fallback and AntigravityCLI.query tries the stream-json path, then one-shot (a bot turn reports the error instead).
@@ -694,20 +697,23 @@ async def run(cli, prompt: str) -> AsyncIterator[dict]:
                 params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
                 if method != "session/update" or str(params.get("sessionId") or sid) != sid:
                     continue
-                if bot:
-                    native = native_step(params.get("update"), st)
-                    if native:
-                        # The tripwire: a bot turn reached for agy's own tools. Stop here, before anything it read
-                        # can reach the answer; the `finally` below stops the process.
-                        cli.bot_tripped = native
-                        print(f"[antigravity acp] bot turn {cli.tag}: native step {native[:80]!r}, turn stopped",
-                              file=sys.stderr)
-                        try:
-                            await asyncio.to_thread(agy_warm._write, proc, _line(
-                                {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}))
-                        except (OSError, ValueError):
-                            pass
-                        return
+                # D8 (engine_grants.py): an account given Antigravity's own tools runs its steps in its own empty
+                # folder; permission requests still go to BOT_POLICY, so nothing outside that folder is reached.
+                # native_step still runs on that path: it is what remembers a "javis" step's id (st["hub_ids"]), so
+                # a permission request agy titles generically ("Calling a tool") for that step is still allowed.
+                native = native_step(params.get("update"), st) if bot else ""
+                if native and not getattr(cli, "bot_native_ok", False):
+                    # The tripwire: a bot turn reached for agy's own tools. Stop here, before anything it read
+                    # can reach the answer; the `finally` below stops the process.
+                    cli.bot_tripped = native
+                    print(f"[antigravity acp] bot turn {cli.tag}: native step {native[:80]!r}, turn stopped",
+                          file=sys.stderr)
+                    try:
+                        await asyncio.to_thread(agy_warm._write, proc, _line(
+                            {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}}))
+                    except (OSError, ValueError):
+                        pass
+                    return
                 n = len(pieces)
                 for out in translate(params.get("update"), st):
                     t = out["type"]

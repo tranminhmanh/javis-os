@@ -284,12 +284,9 @@ def _mark_owner_answered(c: dict) -> None:
 
 async def owner_reply(conv_id: int, text: str, sender_name: str = "Bạn", via: str = "",
                       take_over: bool = True, reply_to: int = 0) -> dict:
-    """Send `text` into conversation `conv_id` as the owner, on whatever channel it lives (Messenger, Instagram,
-    Telegram, Zalo...), the same path as typing in the inbox. Records it as a `human` message and takes the chat over
-    from its bot. `via` marks who sent it (`"tool"` when an engine called `inbox_reply`). `take_over=False` (the
-    `inbox_reply` tool) leaves the bot running: the owner asked Javis to pass on one message, not to mute the bot for
-    that customer. `reply_to` (a message id of this chat, 2026-11-30): in a comment thread, answer under that comment.
-    Returns a dict with `ok`."""
+    """Send on the conversation's channel. Direct inbox replies take over by default. The agent panel and
+    inbox_reply pass their origin and leave the current mode alone. In a comment thread, reply_to identifies
+    the comment to answer."""
     c = conversations.chi_tiet(int(conv_id or 0))
     if not c:
         return {"ok": False, "code": "not_found",
@@ -303,6 +300,10 @@ async def owner_reply(conv_id: int, text: str, sender_name: str = "Bạn", via: 
                                        f"message longer than {conversations.MAX_CHU} characters")}
     kenh = str(c.get("channel") or "")
     target = _comment_of(c, reply_to)
+    if via == "agent_chat":
+        import inbox_agent_chat
+        agent = inbox_agent_chat.agent_of(c)
+        sender_name = agent.get("name") or agent.get("bot_name") or "Bot"
     ok, loi = await _gui_tin(c, txt, tieng_vong=True, reply_comment=target)
     if not ok:
         return {"ok": False, "code": "send_failed", "error": loi or localefmt.chu("không gửi được", "could not send")}
@@ -316,14 +317,15 @@ async def owner_reply(conv_id: int, text: str, sender_name: str = "Bạn", via: 
         "bot_id": c.get("bot_id") or "",
         "external_chat_id": c.get("external_chat_id"), "chat_type": c.get("chat_type"),
         "chat_title": c.get("title") if c.get("chat_type") == "group" else "",
-        "sender_type": "human", "sender_name": sender_name, "message_type": "text", "text": txt,
+        "sender_type": "ai" if via == "agent_chat" else "human", "sender_name": sender_name,
+        "message_type": "text", "text": txt,
         "metadata": meta,
     })
     tiep_quan = False
     if take_over and c.get("bot_id") and str(c.get("mode") or "ai") == "ai":
         conversations.dat_che_do(c["id"], "human")
         tiep_quan = True
-    # The owner answered by hand: an A.I. draft still waiting is no longer needed (Chatbot v5).
+    # The customer has an answer, so a pending draft is no longer needed.
     conversations.clear_draft(c["id"])
     return {"ok": True, "message_id": r.get("message_id"), "tiep_quan": tiep_quan,
             "conversation": conversations.chi_tiet(c["id"])}
@@ -582,9 +584,10 @@ def register(app, deps: ConversationsDeps):
         a search (`q`) finds them too, so a customer the owner hid can always be looked up. `facets.status.hidden`
         counts them.
 
-        #1243: `brain` leaves out the conversations of channel accounts assigned to another brain, in the list, the
-        counts and the facets, by the same rule as the Channels tab (`channel_accounts.keys_of_other_brains`). Without
-        it, every brain's conversations come back, as before (internal callers and "all brains").
+        #1243, #2452: `brain` keeps the conversations of that brain's channel accounts only, in the list, the counts and
+        the facets, by the same rule as the Channels tab (`channel_accounts.keys_of_other_brains`): a personal Zalo
+        belongs to the brain of its bot, and a chat nothing assigns belongs to the default brain. Without it, every
+        brain's conversations come back, as before (internal callers and "all brains").
 
         The quick row (owner, 2026-11-24): `kind` (message | comment, see `conversations._comment_sql`) and
         `has_phone=1` (the customer left a phone number; `has_contact` still means phone or email). The first page also
@@ -599,7 +602,8 @@ def register(app, deps: ConversationsDeps):
         full phone number, which may ask Zalo."""
         # The store work runs in a worker thread (owner, 2026-11-07: the Chatbot page loaded slowly): this list is asked
         # every 5 seconds, and done on the event loop it held up every other request of the server while it counted.
-        others = channel_accounts.keys_of_other_brains(brain) if str(brain or "").strip() else []
+        # It reads the bot list and the inbox's account rows, so it runs off the event loop as well.
+        others = (await run_in_threadpool(channel_accounts.keys_of_other_brains, brain)) if str(brain or "").strip() else []
         # A full phone number in the search still takes the full path below: it asks Zalo who owns the number.
         if brief and who not in inbox_state.WHO and not conversations.chuan_hoa_sdt(q):
             return await run_in_threadpool(_brief_page, channel, bot_id, account_id, q, mode, limit, offset, status,
@@ -782,10 +786,11 @@ def register(app, deps: ConversationsDeps):
 
     @router.get("/conversations/insights")
     async def conversations_insights(days: int = 7, date_from: str = Query("", alias="from"),
-                                     date_to: str = Query("", alias="to"), account: str = ""):
+                                     date_to: str = Query("", alias="to"), account: str = "", brain: str = ""):
         """The Stats tab (Chatbot v5): this period against the one of the same length right before it, plus "needs you"
         right now and the bot names. The period is `from`..`to` (days included, the date range picker), or else the
-        last `days` (1, 7 or 30) counted from midnight of the server's day. `account` (0.401.0): one inbox account only."""
+        last `days` (1, 7 or 30) counted from midnight of the server's day. `account` (0.401.0): one inbox account only.
+        `brain` (#2452): that brain's accounts only, in the numbers and the account picker, as the Conversations list."""
         now = time.time()
         since, until = _day_range(date_from, date_to)
         if since and until:
@@ -797,15 +802,17 @@ def register(app, deps: ConversationsDeps):
             midnight = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1))
             since, until = midnight - (n - 1) * 86400, now
         # Counted in a worker thread: a month of a busy inbox takes a while, and the rest of the server must not wait on it.
-        return await run_in_threadpool(_insights, since, until, n, account)
+        return await run_in_threadpool(_insights, since, until, n, account, brain)
 
-    def _insights(since: float, until: float, n: int, account: str) -> dict:
-        accounts = conversations.stats_accounts()
+    def _insights(since: float, until: float, n: int, account: str, brain: str = "") -> dict:
+        others = channel_accounts.keys_of_other_brains(brain) if str(brain or "").strip() else []
+        accounts = conversations.stats_accounts(exclude_account_ids=others)
         account = account if any(a["id"] == account for a in accounts) else ""
-        cur = conversations.insights_cached(since, until, account)
-        prev = conversations.insights_cached(since - n * 86400, since, account)
+        cur = conversations.insights_cached(since, until, account, exclude_account_ids=others)
+        prev = conversations.insights_cached(since - n * 86400, since, account, exclude_account_ids=others)
         ctx = _StateCtx(_hesitant())
-        you = sum(1 for r in conversations.state_rows(hesitant=ctx.hesitant, hidden="exclude", account_ids=[account] if account else None)
+        you = sum(1 for r in conversations.state_rows(hesitant=ctx.hesitant, hidden="exclude", exclude_account_ids=others,
+                                                      account_ids=[account] if account else None)
                   if ctx.of(r)["who"] == "you")
         names = {bid: _ten_bot(bid) for bid in set(cur["by_bot"]) | set(prev["by_bot"])}
         return {"ok": True, "days": n, "since": since, "until": until, "now": cur, "before": prev, "needs_you": you, "bot_names": names,
@@ -891,7 +898,8 @@ def register(app, deps: ConversationsDeps):
             asyncio.create_task(_fill_post_card(dict(d)))
         elif not moi and not before and _ad_card_due(d):
             asyncio.create_task(_fill_ad_card(dict(d)))
-        msgs = conversations.tin_nhan(conv_id, limit=limit, before_id=before, after_id=after)
+        msgs = [conversations.inbox_message(m) for m in
+                conversations.tin_nhan(conv_id, limit=limit, before_id=before, after_id=after)]
         d["bot_name"] = _ten_bot(str(d.get("bot_id") or ""))
         bot_id = str(d.get("bot_id") or "")
         # The agent's own icon, so its messages carry it (owner, 2026-11-22). A message keeps the icon it was sent with

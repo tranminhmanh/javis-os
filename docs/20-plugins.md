@@ -304,7 +304,7 @@ Rào Javis tự giữ, plugin không nới được:
 
 - **Không plugin nào nghe thì prompt giống hệt từng byte** như trước khi có hook này.
 - Lõi **không bao giờ tự ghi mã người gửi vào prompt**. Chỉ dòng plugin trả về mới vào, nên plugin nên trả kết luận ("đã xác nhận") chứ đừng trả lại mã.
-- Mỗi dòng bị ép về **một dòng**: xuống dòng, ký tự điều khiển, ký tự đảo chiều và ký tự vô hình thành dấu cách; cắt ở **300 ký tự**. Nhiều plugin thì mỗi plugin một dòng, tổng **900 ký tự**. Chữ `<operator_context>` trong dòng bị gỡ để không ai đóng được khối.
+- Mỗi dòng bị ép về **một dòng**: xuống dòng, ký tự điều khiển, ký tự đảo chiều và ký tự vô hình thành dấu cách; cắt ở **1.200 ký tự**. Nhiều plugin thì mỗi plugin một dòng, tổng **1.600 ký tự**. Phần bị cắt được ghi vào log máy chủ (mỗi plugin tối đa một dòng mỗi giờ), không mất im lặng. Chữ `<operator_context>` trong dòng bị gỡ để không ai đóng được khối.
 - Callback ném lỗi hoặc chạy quá **2 giây** thì bị bỏ qua và ghi log, lượt trả lời vẫn đi tiếp. Callback đồng bộ chạy ở luồng riêng nên không chặn các cuộc chat khác.
 - Mỗi callback nhận **bản sao riêng** của các khoá: plugin trước sửa gì cũng không đổi thứ plugin sau thấy.
 
@@ -330,6 +330,31 @@ def register(ctx):
 - **`register_well_known`**: chỉ GET, công khai, không cookie. Hai plugin xin cùng tên thì plugin nạp trước giữ.
 - Khai `page: ""` trong `plugin.yaml` thì thẻ plugin có nút **Mở trang**.
 - Chỉ plugin đi kèm app, plugin của gói đã cài và plugin toàn cục mới có đường. **Plugin trong brain thì không**, vì model ghi được vào brain.
+
+### Một mục trên menu bên trái (từ 2026-12-17)
+
+Plugin có trang riêng được thêm **một** mục vào một trong năm nhóm sẵn có của menu (Làm việc, Bộ não, Năng lực, Kết
+nối, Hệ thống). Bấm vào là trang của plugin mở ngay trong khung Javis: thanh trên cùng, chuông và menu vẫn còn.
+
+```yaml
+page: ""
+menu:
+  label: members        # một khoá trong strings, hoặc chữ thường (tối đa 40 ký tự)
+  icon: users           # tên icon Lucide có trong dashboard/icons.manifest.json
+  group: he_thong       # viec, bo_nao, nang_luc, ket_noi hoặc he_thong; bỏ trống là he_thong
+strings:
+  vi: {members: "Thành viên"}
+  en: {members: "Members"}
+```
+
+- Trang phải là đường GET chính plugin đã mở bằng `ctx.register_http` (`menu.page`, bỏ trống thì lấy `page`). Sai nhóm,
+  sai icon, nhãn quá dài hay trang không có thì chỉ mất mục menu, plugin vẫn chạy.
+- Chữ trong `strings` vào bộ dịch của dashboard dưới tên `plugin.<slug>.<khoá>`, nên tên mục đổi theo ngôn ngữ đang
+  chọn và không đè được chữ nào của app.
+- Trang mở trong khung (iframe cùng tên miền): đừng gửi `X-Frame-Options: DENY` cho trang này. Tự đọc giao diện sáng
+  tối và font như trang của `javis.gate` 2.2.2, và đừng vẽ lại tên trang: mục menu đã sáng lên.
+- Tài khoản không phải chủ chỉ thấy mục khi nó mở được đúng trang đó (trang công khai, hoặc nhà cấp quyền trả lời có
+  cho đường `/ext/<slug>/...`).
 
 ## Javis Gate: AI bên ngoài nhắn vào khung chat (từ 0.440.0)
 

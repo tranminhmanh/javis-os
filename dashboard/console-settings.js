@@ -494,7 +494,9 @@
           if (result === "rolled_back") { clearInterval(poll); window.__javisUpdating = false; status.innerHTML = "↩ " + window.t("cs.upd_rb_a") + " <b>" + window.t("cs.upd_rb_b") + "</b>." + _updCause(state.state); update.disabled = false; return; }
           if (["pull_failed", "rollback_failed", "error"].includes(result)) {
             clearInterval(poll); window.__javisUpdating = false; q("updVerProgress").style.display = "none";
-            status.innerHTML = WARN_ICON + " " + esc(state.state.error || window.t("cs.upd_err")) + " " + window.t("cs.upd_see") + " <code>update.log</code>."; update.disabled = false; return;
+            // Docker writes no update.log: its error text names the logs to read instead.
+            const seeLog = root.dataset.updateMode === "docker" ? "" : " " + window.t("cs.upd_see") + " <code>update.log</code>.";
+            status.innerHTML = WARN_ICON + " " + esc(state.state.error || window.t("cs.upd_err")) + seeLog; update.disabled = false; return;
           }
         }
         try {
@@ -1137,7 +1139,7 @@
         <div class="qs-field">
           <label class="qs-lbl" for="vpTz">${esc(t("settings.tz.title"))}${infoBtn()}</label>
           <select class="js-input" id="vpTz">
-            ${window.JavisTz ? JavisTz.options(tzName) : opt(tzName, tzName, tzName)}
+            ${opt(tzName, tzName, tzName)}
           </select>
         </div>
         ${infoBody(esc(t("settings.tz.hint")))}
@@ -1223,6 +1225,7 @@
     if (tab === "general" && qs && !qs.dataset.generalReady && window.__javisRefreshExtras) {
       try { window.__javisRefreshExtras(); qs.dataset.generalReady = "true"; } catch (e) {}
     }
+    if (tab === "general" && window.JavisNapCham) window.JavisNapCham.cho("remote");
     const langHost = document.getElementById("replyLangHost");
     if (langHost) {
       langHost.innerHTML = `<div class="qs-block" id="vpThemeBox"></div>` + langHtml;
@@ -1233,6 +1236,15 @@
         if (tzNow && selTz && window.JavisTz) tzNow.textContent = t("tz.now_there").replace("{time}", JavisTz.nowIn(selTz.value));
       };
       showTzNow();
+      if (selTz && window.JavisTz && tab === "general") {
+        selTz.disabled = true;
+        const ready = JavisTz.prepare ? JavisTz.prepare() : Promise.resolve();
+        ready.then(() => {
+          if (!selTz.isConnected || gen !== K.renderGen()) return;
+          selTz.innerHTML = JavisTz.options(tzName);
+          selTz.disabled = false;
+        });
+      }
       if (selTz) selTz.onchange = async () => {
         const r = await saveSetting("locale", { tz: selTz.value });
         if (r && r.ok) { showTzNow(); toast(t("settings.tz.saved")); }

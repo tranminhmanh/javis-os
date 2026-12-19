@@ -163,6 +163,34 @@ def hide_hub_token(text):
     return text.replace(tok, "[hub token hidden]") if tok and tok in text else text
 
 
+def account_body_refusal(body) -> bool:
+    """True when the body of a hub call made with an account's turn key carries the install's hub token: as written,
+    in a JSON string once decoded (\\u escapes), or percent-decoded (a URL). A tripwire: a token cut in pieces or
+    encoded some other way still passes, which is why the engine's own reads are fenced first (engine_grants.py)."""
+    if not isinstance(body, str) or not body:
+        return False
+    try:
+        tok = hub_token()
+    except Exception:  # noqa: BLE001
+        return False
+    if not tok or len(tok) < 16:
+        return False
+    texts = [body, unquote(body)]
+    try:
+        stack = [json.loads(body)]
+    except ValueError:
+        stack = []
+    while stack and len(texts) < 2000:
+        v = stack.pop()
+        if isinstance(v, str):
+            texts += [v, unquote(v)]
+        elif isinstance(v, dict):
+            stack += list(v.values())
+        elif isinstance(v, list):
+            stack += v
+    return any(tok in t for t in texts)
+
+
 def vault_header_refused(p) -> bool:
     """True when a client-sent vault path points at Javis's own state instead of a brain (security fix, 2026-11-10).
 
@@ -908,6 +936,52 @@ def _goc_lam_viec(workspace_root):
     return [g for g in workspace_root if g]
 
 
+# Turns the owner's own background work binds (turn_context.make): no person on the other end, so a sub brain's job
+# reads its main brain as the owner's chat does. Every other turn whose owner flag is off answers someone else.
+_OWNER_JOB_CHANNELS = frozenset({"background", "reminder", "kanban", "loop", "team", "pulse", "scout"})
+
+
+def _owner_side_turn() -> bool:
+    """The owner's own chat, the owner's background work, or a call no turn stands behind. False for another account's
+    turn and for a turn that answers someone else (a customer bot, a member's channel chat)."""
+    if _hub_account():
+        return False
+    try:
+        turn = turn_context.current()
+    except Exception:  # noqa: BLE001
+        return False
+    if not isinstance(turn, dict):
+        return True
+    return bool(turn.get("la_chu")) or str(turn.get("kenh") or "") in _OWNER_JOB_CHANNELS
+
+
+def _main_brain_path(vault_root, p, for_bot=False):
+    """F1 (sub_brain.py): in a sub brain, a path inside its main brain, resolved, for READING only (javis_read_file,
+    javis_list_dir, javis_search_files): an absolute one, or one relative to the sub brain that leads there
+    (`../<main folder>/notes/x.md`, the form a search in the main brain prints). None everywhere else, so every write
+    keeps the vault as its only root. The owner's side reads the main brain this way (`_owner_side_turn`); a customer
+    bot (`for_bot`, or a turn answering someone else that names no account) stays inside the sub brain. D10
+    (2026-12-17): another account's turn reads it only while that account may open the main brain itself
+    (sub_brain.readable_parent): a grant of the sub brain alone never opens it."""
+    raw = str(p or "").strip()
+    if not vault_root or not raw:
+        return None
+    # An account's turn always runs on the customer bot's list (`discover_all`), so `for_bot` does not tell it apart
+    # from a customer: its own grant of the main brain decides.
+    who = _hub_account()
+    if not who and (for_bot or not _owner_side_turn()):
+        return None
+    try:
+        import sub_brain
+        main = sub_brain.readable_parent(vault_root, who or None)
+        if main is None:
+            return None
+        q = Path(raw) if Path(raw).is_absolute() else Path(vault_root) / raw
+        return _trong_goc(main, q.resolve().relative_to(Path(main).resolve()))
+    except (OSError, ValueError):
+        return None
+
+
 def _ten_goc(workspace_root):
     """Danh sách gốc làm việc viết thành chữ cho câu báo lỗi. Rỗng nếu không có gốc nào."""
     return ", ".join(str(g) for g in _goc_lam_viec(workspace_root))
@@ -991,6 +1065,18 @@ def _own_upload(path) -> bool:
     owner's turn reads the folder itself but never `accounts/`, an account's turn only `accounts/<its id>`."""
     stage = _vung_nhan_file()
     return bool(stage) and staging_area.holds(stage, _hub_account(), path)
+
+
+def owner_upload(path) -> bool:
+    """`_own_upload`, and only on the owner's own turn (dashboard, the owner's Telegram): a tool that is not built per
+    chat (a plugin such as javis_describe_image) asks here before it opens a file of the chat upload area. A customer
+    bot's turn, a background job and a call with no turn behind it get False, as `_safe_read_path` without
+    `cho_phep_staging` does (2026-12-16)."""
+    try:
+        turn = turn_context.current() or {}
+    except Exception:  # noqa: BLE001
+        return False
+    return bool(turn.get("la_chu")) and not _hub_account() and _own_upload(path)
 
 
 def _safe_read_path(vault_root, p, cho_phep_staging=False, workspace_root=None):
@@ -1171,6 +1257,107 @@ _ACCOUNT_INSTRUCTION_FILES = frozenset({"claude.md", "claude.local.md", "agents.
                                         "grok.md"})
 
 
+# Folders of a brain that hold the owner's own traffic rather than the brain's shared knowledge (2026-12-17): the owner's
+# chat transcripts (memory/conversations, main.log_conversation), files sent on Telegram and by customers (inbox/), the
+# raw logs of runs made with the owner's rights (Javis/loop-log, memory/agents/<slug>/runs) and of learning from the
+# owner's chats (Javis/learn-log, Javis/learn-staging), the copies of a prompt Javis writes for Antigravity
+# (.javis-agy), and learned notes that carry customer chat text (Javis/learned/**/*.private.json). They are the same
+# folders the brain's git backup leaves out (git_brain.py). Distilled knowledge (memory/MEMORY.md, memory/facts, wiki,
+# notes, skills) stays readable: it is what the brain is shared for. Compared case-folded, a name's trailing dots and
+# spaces ignored, like the write refusals below.
+_ACCOUNT_PRIVATE_DIRS = (("memory", "conversations"), ("inbox",), ("javis", "loop-log"), ("javis", "learn-log"),
+                         ("javis", "learn-staging"), (".javis-agy",))
+
+
+def account_private_rel(rel) -> bool:
+    """Is `rel` (a path relative to a brain's root) one of the owner's private folders of that brain, or inside one
+    (`_ACCOUNT_PRIVATE_DIRS`, an agent's raw runs, a learned note marked private)."""
+    parts = [x.rstrip(". ").casefold() for x in Path(str(rel)).parts if x not in ("", ".")]
+    if any(tuple(parts[:len(pre)]) == pre for pre in _ACCOUNT_PRIVATE_DIRS):
+        return True
+    if len(parts) >= 4 and parts[0] == "memory" and parts[1] == "agents" and parts[3] == "runs":
+        return True
+    return len(parts) >= 3 and parts[:2] == ["javis", "learned"] and parts[-1].endswith(".private.json")
+
+
+def _account_brain_roots(vault_root, who) -> list:
+    """The resolved brain roots an account's read in `vault_root` may land in: the brain itself and, in a sub brain,
+    its main brain when the account may read it (sub_brain.readable_parent)."""
+    roots = []
+    for r in (vault_root,):
+        try:
+            roots.append(Path(r).resolve())
+        except (OSError, TypeError, RuntimeError):
+            pass
+    try:
+        import sub_brain
+        parent = sub_brain.readable_parent(vault_root, who) if vault_root else None
+        if parent is not None:
+            roots.append(Path(parent).resolve())
+    except Exception:  # noqa: BLE001 - no main brain to add
+        pass
+    return roots
+
+
+def _private_in(p, roots) -> bool:
+    """Does `p` sit in one of the owner's private folders of any of the brain roots `roots`."""
+    try:
+        rp = Path(p).resolve()
+    except (OSError, TypeError, RuntimeError):
+        return True
+    for root in roots:
+        try:
+            rel = rp.relative_to(root)
+        except ValueError:
+            continue
+        if account_private_rel(rel):
+            return True
+    return False
+
+
+_ACCOUNT_CLOSED = ("ERROR: this account may no longer read this brain (the account was locked, or its access to the "
+                   "brain was taken back). Stop here and tell the person to ask the owner.")
+_ACCOUNT_PRIVATE = ("ERROR: this path is in one of the owner's private folders of this brain (chat transcripts, "
+                    "received files, run logs). This account cannot read, list or search them. Use the rest of the "
+                    "brain.")
+
+
+def _account_read_closed(vault_root) -> str:
+    """For the turn of an account that is not the owner: a refusal when that account is no longer open or may no longer
+    open the turn's brain, asked again at every read (2026-12-17). A turn of the API engines builds its hub tools once
+    and runs up to 500 tool rounds, so without this a lock or a brain taken back would not reach a running turn's
+    reads. "" for every other turn."""
+    who = _hub_account()
+    if not who:
+        return ""
+    if who == identity.NO_ACCOUNT:
+        return _ACCOUNT_CLOSED
+    turn = turn_context.current() or {}
+    name = str(turn.get("brain_name") or "")
+    if not name and vault_root:
+        try:
+            name = brain_scope.name(Path(vault_root).resolve(), _brains_dir()) or ""
+        except Exception:  # noqa: BLE001 - no name: closed
+            name = ""
+    if not (access.account_open(who) and name and access.brain_allowed(who, name)):
+        return _ACCOUNT_CLOSED
+    return ""
+
+
+def _account_read_refusal(p, vault_root, checked=False) -> str:
+    """For an account's turn: `_account_read_closed`, then a refusal when `p` is in one of the owner's private folders
+    of the brain (`account_private_rel`). "" for every other turn and every other path."""
+    who = _hub_account()
+    if not who:
+        return ""
+    closed = "" if checked else _account_read_closed(vault_root)
+    if closed:
+        return closed
+    if p is not None and _private_in(p, _account_brain_roots(vault_root, who)):
+        return _ACCOUNT_PRIVATE
+    return ""
+
+
 def _account_write_refusal(p, vault_root, workspace_root) -> str:
     """Refusal text when the turn of an account that is not the owner writes into a brain it may only read, or where
     the owner's turns take instructions from (`_ACCOUNT_READ_ONLY`, and every protected path), "" otherwise and for
@@ -1329,10 +1516,15 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
     async def _read(args):
         rel = (args or {}).get("path")
         _off, _lim = (args or {}).get("offset"), (args or {}).get("limit")
+        closed = _account_read_closed(vault_root)
+        if closed:
+            return closed
         try:
             p = _safe_read_path(vault_root, rel, cho_phep_staging=staging,
                                 workspace_root=workspace_root)
         except ValueError:
+            p = _main_brain_path(vault_root, rel, for_bot)
+        if p is None:
             # Nói THẲNG đây là ranh giới brain, kèm việc-cần-làm. Bản cũ để ValueError rơi ra
             # nguyên văn "nằm ngoài vault", model đọc xong tự dựng một lời khuyên sai (bảo
             # người dùng tự chép file vào thư mục Brain rồi mới đọc được).
@@ -1346,6 +1538,9 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
                     f"được. Javis khoá tool file trong brain để một lượt chat không đọc lung "
                     f"tung trên máy. Đọc được: đường dẫn tương đối trong brain, và file người "
                     f"dùng vừa đính kèm vào khung chat.")
+        refused = _account_read_refusal(p, vault_root, checked=True)
+        if refused:
+            return refused
         if not p.is_file():
             return f"ERROR: không có file '{rel}'"
         # Security (2026-11-10): the secret tripwire of the shell and of Claude Code's own tools also covers this tool.
@@ -1377,8 +1572,19 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
         return text[:100_000] + (f"\n… [cắt, file dài {len(text):,} ký tự]" if len(text) > 100_000 else "")
 
     async def _ls(args):
-        p = _safe_path(vault_root, (args or {}).get("path") or ".",
-                       workspace_root=workspace_root)
+        closed = _account_read_closed(vault_root)
+        if closed:
+            return closed
+        try:
+            p = _safe_path(vault_root, (args or {}).get("path") or ".",
+                           workspace_root=workspace_root)
+        except ValueError:
+            p = _main_brain_path(vault_root, (args or {}).get("path"), for_bot)
+            if p is None:
+                raise
+        refused = _account_read_refusal(p, vault_root, checked=True)
+        if refused:
+            return refused
         if not p.is_dir():
             return f"ERROR: không có thư mục '{(args or {}).get('path')}'"
         rows = []
@@ -1488,19 +1694,36 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
 
     async def _search(args):
         args = args or {}
+        closed = _account_read_closed(vault_root)
+        if closed:
+            return closed
         goc = _goc_lv[0] if _goc_lv else str(vault_root)
         raw = str(args.get("path") or "").strip()
         try:
             dich = _safe_path(vault_root, raw, workspace_root=workspace_root) if raw else Path(goc)
         except ValueError:
+            dich = _main_brain_path(vault_root, raw, for_bot)
+        if dich is None:
             return (f"ERROR: '{raw}' nằm ngoài nơi tool này được phép tìm"
                     + (f" (bộ não và thư mục làm việc: {_ten_goc(workspace_root)})." if workspace_root else
                        " (bộ não đang làm việc)."))
         hien_thi = _goc_cua(dich) or (str(vault_root) if vault_root else str(dich))
+        who = _hub_account()
+        skip = None
+        if who:
+            # The owner's private folders are left out of an account's search, file by file (no ripgrep: its globs
+            # are matched against paths relative to where it starts, which a search from a sub folder changes).
+            refused = _account_read_refusal(dich, vault_root)
+            if refused:
+                return refused
+            roots = _account_brain_roots(vault_root, who)
+
+            def skip(f, _roots=roots):
+                return _private_in(f, _roots)
         return await asyncio.to_thread(
             coding_files.tim, dich, str(args.get("pattern") or ""), str(args.get("target") or "content"),
             str(args.get("file_glob") or ""), args.get("limit") or coding_files.TIM_MAC_DINH,
-            args.get("offset") or 0, args.get("context") or 0, Path(hien_thi))
+            args.get("offset") or 0, args.get("context") or 0, Path(hien_thi), skip is None, skip)
 
     def _skill_base_line(root, asset):
         """0.370.0: a skill that ships its own files (scripts/, references/, rules/...) names them relative to its
@@ -1520,6 +1743,9 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
             return ""
 
     async def _skill(args):
+        closed = _account_read_closed(vault_root)
+        if closed:
+            return closed
         name = str((args or {}).get("name") or "").strip()
         find = str((args or {}).get("find") or "").strip()
         if find or not name:
@@ -1550,7 +1776,7 @@ def _builtin_tools(mode, vault_root, include_ambient=False, hidden=None, lang=""
             # rather than the bare list of every slug.
             near = await asyncio.to_thread(_skill_search_text, vault_root, name.replace("-", " "), lang)
             return (f"ERROR: no enabled skill is named '{name}'. " + near)
-        base = _skill_base_line(vault_root, asset)
+        base = _skill_base_line(getattr(asset, "root", "") or vault_root, asset)   # F1: a main brain's skill
         text = base + asset.text[:60_000]
         _sess = section_select.session_key()
         if want_section:
@@ -2937,6 +3163,65 @@ def last_used_brain() -> str:
 REFUSED = "refused"
 
 
+def _header_forms(raw) -> list:
+    """The ways a X-Javis-Vault value is read, as written first: an ASCII path, its percent-encoded form (Codex sends a
+    brain name with accents that way, `encode_vault_header`), and raw UTF-8 that Starlette decoded as latin-1."""
+    forms = [raw, unquote(raw)]
+    try:
+        forms.append(raw.encode("latin-1").decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        pass
+    return list(dict.fromkeys(forms))
+
+
+def _account_vault(raw, who):
+    """resolve_vault for a hub call made for an account that is not the owner (D10, 2026-12-17): the brain its turn was
+    stamped with, the one its chat or channel checked against the account's grants, and nothing else. A header naming
+    another brain, even one of the brain list, is refused, and a call with no header never falls back to the brain the
+    owner had open last. The grant is asked again by the turn's brain name at every call, so a brain taken away stops
+    at once. A turn stamped with nobody, or with no brain, gets none."""
+    turn = turn_context.current() or {}
+    stamped = str(turn.get("brain") or "").strip()
+    folder = None
+    if who != identity.NO_ACCOUNT and stamped:
+        try:
+            written = Path(stamped).expanduser()
+            here = written.resolve()
+            if here.is_dir() and brain_scope.usable(written, _brains_dir(), who):
+                folder = here
+        except Exception:  # noqa: BLE001 - when in doubt, another account gets no folder
+            folder = None
+    # A turn stamped without the brain's name (a Kanban job) is asked about by the list's name for its folder; a
+    # folder with no single name in the list gets no grant, so it stays closed (review of D10).
+    name = str(turn.get("brain_name") or "") or (brain_scope.name(folder, _brains_dir()) if folder is not None else "")
+    if folder is not None and not (name and access.brain_allowed(who, name)):
+        folder = None
+    if raw:
+        same = False
+        for form in _header_forms(raw):
+            try:
+                written = Path(form).expanduser()
+                here = written.resolve()
+            except Exception:  # noqa: BLE001
+                continue
+            if not here.is_dir():
+                continue
+            same = folder is not None and here == folder
+            # brain_scope.py: a folder outside the brain list named in a header is recorded, as for the owner.
+            outside = brain_scope.note(written, _brains_dir(), ("" if same else "refused:") + "hub:vault-header",
+                                       identity.turn_user(turn))
+            if not same and not outside:
+                # Another brain of the list: not a brain_scope record, but an account trying a brain that is not its
+                # own leaves a line in the server log.
+                print(f"[hub] account {who} named brain {here.name} in the vault header; refused", file=sys.stderr)
+            break
+        if not same:
+            folder = None
+    if folder is None:
+        return None, REFUSED, raw
+    return str(folder), "header", ""
+
+
 def resolve_vault(raw_vault):
     """(vault_root, nguồn, header_hỏng) cho một lượt gọi hub.
 
@@ -2948,8 +3233,10 @@ def resolve_vault(raw_vault):
     raw = (raw_vault or "").strip()
     header_hong = ""
     # brain_scope.py: the turn of another account than the owner uses only a brain of the list, named in the header
-    # or not.
+    # or not. D10: and only the very brain its turn was stamped with (`_account_vault`).
     who = _hub_account()
+    if who:
+        return _account_vault(raw, who)
     refused = False
     if raw:
         # Ba cách đọc, nguyên văn trước: đường dẫn ASCII như cũ; dạng mã hoá phần trăm (Codex
@@ -3067,9 +3354,9 @@ def _chan_doan_thieu_brain(header_hong, refused=False):
     """Phần đuôi gắn vào lỗi khi hub không suy ra nổi brain nào. Phải nêu ĐÍCH DANH thứ còn
     thiếu và ai gây ra nó, vì đứng từ phía client thì lỗi gốc nói y như một lỗi cấu hình máy."""
     if refused:
-        # Another account's turn named a folder outside the brain list. Said without telling whether it exists.
-        return ("\n\n(The X-Javis-Vault header names a folder this account may not use as a brain. Only brains in the "
-                "brain list can be used. Use one of those, or ask the owner.)")
+        # Another account's turn named a folder it may not use, or none. Said without telling whether it exists.
+        return ("\n\n(This account may use only the brain its chat is in. The brain named here, or the lack of one, "
+                "is not that brain. Ask the owner if you need another brain.)")
     dau = ""
     if header_hong:
         dau = (f"Header X-Javis-Vault có gửi nhưng trỏ vào \"{header_hong}\", đường dẫn này "
@@ -3219,6 +3506,16 @@ async def handle_http(request):
         _for = identity.turn_account(turn_context.resolve_key(own_key)) if own_key else ""
         if not _for or _for == identity.NO_ACCOUNT:
             return JSONResponse({"error": "unauthorized"}, status_code=401)
+        # 2026-12-17: an account's engine that has read the install's token somewhere (Grok's own read tools, D8) must
+        # not hand it on through a tool of its own turn (a web fetch to an address it chose, a note in the brain).
+        # The token never belongs in such a call, so the whole call is refused and recorded.
+        try:
+            body = (await request.body()).decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - an unreadable body is refused below by the JSON-RPC reader anyway
+            body = ""
+        if account_body_refusal(body):
+            secret_guard.note_blocked(f"hub:{_for}", ".hub_token", "an account's call carried the hub token")
+            return JSONResponse({"error": "forbidden"}, status_code=403)
     mode = (request.headers.get("x-javis-mode") or "full").strip().lower()
     # Engine SDK đấu plugin in-process gửi header này để hub bỏ nhóm plugin (tránh tool trùng)
     include_plugins = (request.headers.get("x-javis-no-plugins") or "").strip() != "1"
@@ -3808,7 +4105,7 @@ def _friendly_tool_error(err, conn_id=""):
         + (err or "").strip()[:200])
 
 
-async def validate_connection(conn_id):
+async def validate_connection(conn_id, *, api_test_path=None):
     """Gọi thử connection: đếm tool + (nếu catalog khai validate) lấy label tên shop.
     Trả {ok, label, tools, error}."""
     conn = next((c for c in mcp_store.resolved(enabled_only=False) if c["id"] == conn_id), None)
@@ -3883,8 +4180,13 @@ async def validate_connection(conn_id):
                          + "). " + goi_y}
     label = ""
     val = (conn.get("connector") or {}).get("validate")
+    # The custom API tool returns HTTP errors as *data*. An owner-requested chat check
+    # must distinguish those from a successful GET without ever returning the response body.
+    check_http = api_test_path is not None and mcp_catalog.is_api_gateway(conn.get("connector"))
+    if check_http:
+        val = {"tool": "api_request", "args": {"method": "GET", "path": api_test_path}}
     listed = {str(t.get("name")) for t in tools or [] if isinstance(t, dict) and t.get("name")}
-    if val and val.get("tool") and listed and val["tool"] not in listed:
+    if not check_http and val and val.get("tool") and listed and val["tool"] not in listed:
         # The server renamed or dropped the tool the card checks with. Calling it would fail with "tool not found" and
         # blame the owner's key, and the Connect flow deletes a connection whose check fails: a good key could no
         # longer be added at all. The tool list answered, so connect, and say so in the log for the catalog fix.
@@ -3893,6 +4195,11 @@ async def validate_connection(conn_id):
         val = None
     if val and val.get("tool"):
         res = await mcp_client.pool.call_tool(spec, val["tool"], val.get("args") or {})
+        if check_http:
+            # http_api_mcp._render emits status first, even if _clip cuts a large body.
+            match = re.match(r'^\s*\{\s*"status"\s*:\s*([0-9]{3})\s*[,}]', str(res))
+            status = int(match[1]) if match else 0
+            return {"ok": 200 <= status < 300, "status": status, "tools": len(tools)}
         if str(res).startswith("ERROR:"):
             # `stage`: the server answered and the real call turned the key down, as opposed to not reaching the
             # server at all. connect_health.note_key_check keeps only this kind of failure on the status light.

@@ -1221,7 +1221,7 @@ async function _dongBoNeuLech(isRetry) {
   // A chat being opened meanwhile (the Partners page reopening its chat after a reload) wins: never redraw over it.
   const seq = sessionOpenSeq;
   try {
-    const s = await (await fetch(`/sessions/${encodeURIComponent(sid)}?limit=1`)).json();
+    const s = await (await fetch(`${(typeof window !== "undefined" && window.JavisAccount && window.JavisAccount.member() ? "/me" : "")}/sessions/${encodeURIComponent(sid)}?limit=1`)).json();
     if (sid !== savedSessionId || seq !== sessionOpenSeq || !s || s.error || (turns[sid] && turns[sid].running)) return;
     const m = (s.messages || []).slice(-1)[0];
     if (!m) return;
@@ -2446,7 +2446,7 @@ function restoreSession() {
     // brain đang chọn. Không có thì hành vi y như cũ, không hỏng thêm gì.
     if (t.buoc && window.JavisSteps && window.JavisSteps.tomTat(t.buoc).hien)
       chatAppend(window.JavisSteps.ve(null, t.buoc, false));
-    const el = appendJavisMessage(t.text, t.ts || 0, t.brain || s.brain);
+    const el = appendJavisMessage(t.visual || t.text, t.ts || 0, t.brain || s.brain);
     _traLoi.push({ el, entry: t });
     // T2: tin đã có mã (lịch sử hay gói turn_saved) mang lại hàng reaction; tin lưu trước bản này không có mã thì không có nút.
     try {
@@ -2546,10 +2546,10 @@ function veTinDaLuu(m, brainCua, sidCua) {
   }
   // brainCua: the chat's own brain, so pictures in a chat of another brain still resolve; kept in convo too.
   if (m.role === "assistant") {
-    const el = appendJavisMessage(m.content || "", ts, brainCua);
+    const el = appendJavisMessage(m.visual_content || m.content || "", ts, brainCua);
     stampTs(el, m);
     // T2 (0.154.0): mã tin, content_sha và reaction đi theo bong bóng lẫn convo, để thả cảm xúc được và F5 vẫn còn.
-    const entry = { role: "javis", text: m.content || "", atts: [], ts, brain: brainCua,
+    const entry = { role: "javis", text: m.content || "", visual: m.visual_content, atts: [], ts, brain: brainCua,
                     mid: m.id, sha: m.content_sha || "", reaction: m.reaction || null };
     entry.pinned = !!m.pinned;   // 0.374.0: pinned into the chat's contents (marks rail)
     try {
@@ -2627,7 +2627,7 @@ async function taiTinCu() {
   const nut = _moiTinCu && _moiTinCu.querySelector(".older-btn");
   if (nut) { nut.disabled = true; nut.textContent = window.t("app.older_loading"); }
   try {
-    const u = `/sessions/${encodeURIComponent(st.sid)}/messages?limit=${TIN_MOI_LUOT}&tools=0` +
+    const u = `${(typeof window !== "undefined" && window.JavisAccount && window.JavisAccount.member() ? "/me" : "")}/sessions/${encodeURIComponent(st.sid)}/messages?limit=${TIN_MOI_LUOT}&tools=0` +
       `&before_ts=${encodeURIComponent(st.ts)}&before_id=${encodeURIComponent(st.id)}`;
     const d = await (await fetch(u)).json();
     // Đổi phiên giữa chừng thì khúc vừa về là của cuộc khác - vứt đi, đừng chèn nhầm.
@@ -2692,7 +2692,11 @@ try {
 } catch (e) {}
 
 // tools=0: the chat view never shows stored tool calls, and they can be most of the payload (see sessions_get).
-function _urlPhien(id) { return `/sessions/${encodeURIComponent(id)}?limit=${TIN_MOI_LUOT}&tools=0`; }
+// A member reads its chats through /me/sessions (2026-12-17); asked in place for tests that lift this out.
+function _urlPhien(id) {
+  const me = (typeof window !== "undefined" && window.JavisAccount && window.JavisAccount.member() ? "/me" : "");
+  return `${me}/sessions/${encodeURIComponent(id)}?limit=${TIN_MOI_LUOT}&tools=0`;
+}
 function _ghiCachePhien(id, sess) {
   if (!id || !sess || sess.error) return;
   const at = Date.now();

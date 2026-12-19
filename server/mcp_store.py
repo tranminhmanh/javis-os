@@ -8,6 +8,7 @@ Registry KẾT NỐI MCP của Javis - model v2: connector (mẫu, xem mcp_catal
 """
 import hashlib
 import json
+import json_store
 import os
 import re
 import sys
@@ -62,12 +63,12 @@ def _load():
     raw = None
     path = STORE if STORE.exists() else (_LEGACY_STORE if _LEGACY_STORE.exists() else None)
     if path:
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception as e:
-            print(f"[mcp_store] lỗi đọc {path.name}: {e}", file=sys.stderr)
-            raw = None
-    if not raw:
+        # json_store (#2512): text that is not JSON is moved aside instead of being overwritten by the next save; a
+        # read error (EMFILE...) gives the last good copy, or an empty list `_save` refuses to write over the file.
+        raw = json_store.load(path, empty=dict)
+        if isinstance(raw, json_store.Unreadable):
+            return json_store.Unreadable({"version": 2, "connections": []})
+    if not isinstance(raw, dict) or not raw:
         return {"version": 2, "connections": []}
     if raw.get("version") == 2 and "connections" in raw:
         return raw
@@ -133,8 +134,11 @@ ON_SAVE: list = []
 
 
 def _save(d):
+    json_store.guard(d, STORE)
     with _LOCK:
-        STORE.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+        text = json.dumps(d, ensure_ascii=False, indent=2)
+        STORE.write_text(text, encoding="utf-8")
+        json_store.remember(STORE, text)
     for fn in list(ON_SAVE):
         try:
             fn()
@@ -264,7 +268,34 @@ def holds_last_key(conn_id, leaving=()):
 
 
 @_locked
-def add_connection(connector_id, data):
+def stage_catalog_account(connector_id, label, fields, perm):
+    """Reserve a disabled account for a chat check. A retry must never replace an existing key."""
+    for row in list_connections():
+        if row["connector_id"] != connector_id:
+            continue
+        if (row["label"] or "").strip().casefold() == label.casefold():
+            return None, row
+        saved = connection_secrets(row["id"])
+        if mcp_catalog.is_api_gateway(mcp_catalog.get(connector_id)):
+            saved["base_url"] = saved.get("base_url", "").strip().rstrip("/")
+        if all(saved.get(k, "") == fields.get(k, "") for k in (set(saved) | set(fields)) - {"notes", "docs_url"}):
+            return None, row
+    cid, _ = add_connection(connector_id, {"label": label, "fields": fields, "perm": perm}, enabled=False)
+    return cid, None
+
+
+@_locked
+def finish_catalog_check(cid, label, fields, perm, *, passed):
+    """Leave an account edited or removed in Apps during a slow check alone."""
+    row = get_connection(cid)
+    if (not row or row["enabled"] or row["label"] != label or row["perm"] != perm
+            or connection_secrets(cid) != fields):
+        return False
+    return update_connection(cid, {"enabled": True}) if passed else delete_connection(cid)
+
+
+@_locked
+def add_connection(connector_id, data, *, enabled=True):
     """Thêm 1 tài khoản. data: {label?, fields{}, headers{}, env{}, url?, command?, args?,
     transport?, perm?, config{}, auth?, deny_tools?}. Trả (id, None) hoặc (None, "lỗi")."""
     connector_id = (connector_id or "custom").strip() or "custom"
@@ -301,7 +332,7 @@ def add_connection(connector_id, data):
         "secrets": secrets_store.encrypt_map(data.get("fields") or {}),
         "config": data.get("config") or {},
         "auth": auth,
-        "enabled": True,
+        "enabled": enabled,
         "perm": data.get("perm") if data.get("perm") in mcp_catalog.PERM_RANK
                 else ((con or {}).get("default_perm") or "full"),
         "deny_tools": data.get("deny_tools") or [],

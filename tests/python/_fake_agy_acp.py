@@ -9,14 +9,16 @@ Used by test_agy_acp.py. It answers the way the real binary does:
 - EOF on stdin ends it with exit 0.
 
 State lives in the folder named by FAKE_AGY_DIR: one file per conversation (shared with _fake_agy_stream.py, as the
-real store is), and `received.jsonl` with every prompt the process was sent (pid, conversation, text, model, effort).
+real store is), and `received.jsonl` with every prompt the process was sent (pid, conversation, text, model, effort, folder, temp
+variables).
 
 Prompt keywords steer a turn: RUNCMD (a finished command), BGCMD (a command left running), MCPCALL (a hub tool
 through call_mcp_tool), MCPACP (a hub tool named the acp way), ASKPERM (agy asks permission before a write), FAIL503 (a provider error before any work),
 SLOW (a long turn), REFUSE (stopReason refusal). NOACP in argv exits at start.
 Customer bot turns (issue #2314): NATIVESTEP (agy reads a file with its own tool and writes what it read, without
 asking), NATIVEONCE (the same, only on the first prompt this folder sees), NATIVEPERM / HUBPERM (agy asks permission
-for its own write / for a "javis" tool, the answer lands in permission_native.txt / permission_hub.txt).
+for its own write / for a "javis" tool, the answer lands in permission_native.txt / permission_hub.txt), HUBGENERIC
+(a "javis" step whose permission request carries only the generic title "Calling a tool", permission_generic.txt).
 """
 import json
 import os
@@ -120,7 +122,8 @@ while True:
             f.write(text + "\n---\n")
         with open(os.path.join(state, "received.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"pid": os.getpid(), "cid": sid, "text": text, "model": model,
-                                "effort": effort}) + "\n")
+                                "effort": effort, "cwd": os.getcwd(),
+                                "temp": {k: os.environ.get(k) for k in ("TMPDIR", "TMP", "TEMP")}}) + "\n")
         if "FAIL503" in text:
             reply(rid, error={"code": -32603, "message": "Eligibility check failed: UNAVAILABLE (code 503)"})
             continue
@@ -166,6 +169,16 @@ while True:
                 picked = ((r.get("result") or {}).get("outcome") or {}).get("optionId")
                 with open(os.path.join(state, fname), "w") as f:
                     f.write(str(picked))
+        if "HUBGENERIC" in text:      # a "javis" step, then a permission request for it titled generically (D8)
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": "call_hg", "name": "mcp_javis_javis_read_file",
+                         "args": {"path": "x"}, "rawInput": {"path": "x"}, "status": "pending", "kind": "other",
+                         "title": "mcp_javis_javis_read_file"})
+            r = ask("session/request_permission", {
+                "sessionId": sid, "toolCall": {"toolCallId": "call_hg", "title": "Calling a tool"},
+                "options": [{"optionId": "a1", "kind": "allow_once"}, {"optionId": "r1", "kind": "reject_once"}]})
+            picked = ((r.get("result") or {}).get("outcome") or {}).get("optionId")
+            with open(os.path.join(state, "permission_generic.txt"), "w") as f:
+                f.write(str(picked))
         if "SLOW" in text:
             time.sleep(30)
         if "REFUSE" in text:

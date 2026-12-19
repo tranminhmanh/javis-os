@@ -861,6 +861,32 @@ def _su_kien_doc_file(ev: dict, ten_ngan: str) -> str:
 # ---------------------------------------------------------------------------
 # Mức quyền
 # ---------------------------------------------------------------------------
+BOT_TEMP_DIR = ".tmp"
+_TEMP_VARS = ("TMPDIR", "TMP", "TEMP")
+
+
+def bot_temp_env(env, cwd) -> dict:
+    """`env` with the temp folder moved inside a bot or account turn's own empty folder (`cwd/.tmp`).
+
+    Measured on agy 1.5.32 (D9, 2026-12-16, five rounds on the owner's machine, on the path a bot turn takes): in an
+    `agy acp` session without --dangerously-skip-permissions, agy reads and writes inside its working folder without
+    asking and asks before any read or write elsewhere (HOME, the state folder, the folder next to its own) and before
+    every shell command. The one other place it reads and writes without asking is the system temp folder, and that
+    place follows TMPDIR: with TMPDIR on a private folder, a read or write in /tmp asks too. So a turn whose every
+    permission request is refused (agy_acp.BOT_POLICY) reaches nothing outside its emptied folder, and the tripwire
+    is a second net instead of the only one. TMP and TEMP are the names Windows reads.
+    """
+    out = dict(env or {})
+    tmp = Path(str(cwd)) / BOT_TEMP_DIR
+    try:
+        tmp.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"[antigravity bot] {tmp}: {type(e).__name__}: {e}", file=sys.stderr)
+    for k in _TEMP_VARS:
+        out[k] = str(tmp)
+    return out
+
+
 def co_quyen_cho_mode(mode: Optional[str]) -> list[str]:
     """Ba mức quyền của Javis -> cờ của `agy`. Giá trị lạ về nấc CHẶT NHẤT (fail-closed).
 
@@ -890,6 +916,10 @@ def co_quyen_cho_mode(mode: Optional[str]) -> list[str]:
         return co
     # suggest + mọi giá trị lạ: bật sandbox nếu bản CLI có. suggest không tự duyệt tool nên
     # không dính tổ hợp hỏng ở trên.
+    #
+    # Đo 2026-12-16 trên agy 1.5.32 (D9): `--help` không còn liệt kê `--sandbox` nên nhánh này không truyền gì, và có
+    # truyền thì agy vẫn nhận nhưng không đổi được điều gì đo thấy. Rào thật của suggest là agy hỏi quyền trước mọi
+    # việc ngoài thư mục làm việc (lượt bot trả lời "không", agy_acp.BOT_POLICY) cộng TMPDIR riêng (bot_temp_env).
     if co_co("--sandbox"):
         co.append("--sandbox")
     return co
@@ -1511,6 +1541,9 @@ class AntigravityCLI:
         # access (agy_acp's docstring). `bot_tripped` names the native step that ended the turn, "" when none did.
         self.bot_turn = False
         self.bot_tripped = ""
+        # D8: a bot-held turn of an account given Antigravity's own tools (engine_grants.py): no tripwire on its own
+        # steps, every permission request still refused unless it calls "javis" (agy_acp.BOT_POLICY).
+        self.bot_native_ok = False
         # Time cap for one turn in seconds, 0 = none (the default since 2026-11-07, see `turn_cap_seconds`). The old
         # 900s default stopped heavy tool work half way. Read it through `turn_cap()`, which adds the suggest-mode net.
         self.timeout = turn_cap_seconds()
@@ -1543,6 +1576,8 @@ class AntigravityCLI:
             env = dict(env)
             env["HOME"] = self.agy_home
             env["GEMINI_FORCE_FILE_STORAGE"] = "true"
+        if self.bot_turn:
+            env = bot_temp_env(env, self.cwd)
         return env
 
     def stream_args(self, conversation_id: str = "") -> list[str]:

@@ -80,13 +80,14 @@
 
   // Icon cho TẦNG 1 (nhãn nhóm) - chỉ dùng ở header nhóm rail. Khoá theo `id` nhóm trong
   // RAIL_GROUPS, không theo tên nhóm: tên là chữ hiện ra, đã nằm ở từ điển (nav.group.*).
-  const GICON = {
-    bo_nao: ic("brain"),
-    nang_luc: ic("lightbulb"),
-    viec: ic("clipboard-check"),
-    ket_noi: ic("link"),
-    he_thong: ic("sliders-horizontal"),
+  const GICON_NAME = {
+    bo_nao: "brain",
+    nang_luc: "lightbulb",
+    viec: "clipboard-check",
+    ket_noi: "link",
+    he_thong: "sliders-horizontal",
   };
+  const GICON = Object.fromEntries(Object.entries(GICON_NAME).map(([id, name]) => [id, ic(name)]));
   // Icon nút thu/mở sidebar: kiểu "panel sidebar". Tĩnh, không xoay.
   const COLLAPSE_ICON = ic("panel-left");
 
@@ -153,13 +154,135 @@
 
   // Hidden pages keep their ids, icons and labels for voice commands, old links and settings tabs.
   const RAIL_AN = new Set(["chatbots", "usage", "pet", "logs", "coding"]);
+  // E2 (2026-12-17): the plugins' items (one per plugin, in one of the five groups), from GET /ui/plugin-menu through
+  // rail-layout.js. Each opens the plugin's own page inside the Javis frame (renderPluginPage). None: the menu is as
+  // it always was.
+  let _railPlugins = [];
+  const _pluginRailItems = {};
+  function railItem(id) {
+    if (RAIL_BY_ID[id]) return RAIL_BY_ID[id];
+    const p = _railPlugins.find(x => x.id === id);
+    if (!p) return null;
+    if (!_pluginRailItems[id] || _pluginRailItems[id].src !== p) {
+      _pluginRailItems[id] = {
+        id, src: p, plugin: true, path: p.path, icon: ic(p.icon),
+        get label() {
+          const k = this.src.labelKey;
+          const s = k ? t(k) : "";
+          return s && s !== k ? s : this.src.label;
+        },
+      };
+    }
+    return _pluginRailItems[id];
+  }
+  // D7 (2026-12-17): an account that is not the owner keeps its own order inside each group (GET /me/prefs,
+  // `menu_order`). The owner keeps the app's order: null here.
+  let _menuOrder = null;
+  // Member dashboard (2026-12-17): an account that is not the owner sees and opens only the pages it can use
+  // (rail-layout.js MEMBER_PAGES, plugin items). Known at once from the page (account-mode.js), so the owner's menu is
+  // never drawn first for them. The owner: every page, exactly as before.
+  const isMember = () => !!(typeof window !== "undefined" && window.JavisAccount && window.JavisAccount.member());
+  function pageOpen(id) {
+    if (!isMember()) return true;
+    const L = window.JavisRailLayout;
+    return L ? L.memberPage(id) : id === "chat" || id === "account";
+  }
+  function railGroupIds(useOrder = true) {
+    const L = typeof window !== "undefined" ? window.JavisRailLayout : null;
+    if (!L) return RAIL_GROUPS.map(g => ({ id: g.id, ids: (g.ids || []).filter(pageOpen) }));
+    const base = L.groupIds(RAIL_GROUPS, _railPlugins);
+    const out = useOrder && _menuOrder ? L.applyOrder(base, _menuOrder) : base;
+    return isMember() ? L.memberGroups(out) : out;
+  }
+  function _railTick() { try { const s = Alpine.store("nav"); s.i18nTick++; } catch (e) {} }
+  async function loadMenuOrder() {
+    const who = window.JavisAccount ? await window.JavisAccount.ready : null;
+    if (!who || !who.member) return;
+    let me = null;
+    try {
+      const r = await fetch("/me/prefs", { credentials: "same-origin" });
+      me = r.ok ? await r.json() : null;
+      const order = ((me || {}).prefs || {}).menu_order;
+      _menuOrder = Array.isArray(order) && order.length ? order : null;
+    } catch (e) { return; }
+    _railTick();
+    memberLang(me);
+  }
+  // A member's language (2026-12-17): its account's `ui_lang`, saved there by the rail box. I.init, not setLang, which
+  // writes the browser's shared key (the owner's on a shared device).
+  function memberLang(me) {
+    const I = window.JavisI18n, langs = (me && me.ui_langs) || [];
+    const mine = String(((me || {}).prefs || {}).ui_lang || "");
+    if (I && mine && langs.some(l => l.ma === mine) && mine !== I.lang()) I.init(mine);
+    const wrap = document.getElementById("railLangWrap"), sel = document.getElementById("railLang");
+    if (!wrap || !sel || langs.length < 2) return;
+    const cur = mine || (I && I.lang()) || "vi";
+    sel.innerHTML = langs.map(l => `<option value="${esc(l.ma)}"${l.ma === cur ? " selected" : ""}>${esc(l.ten)}</option>`).join("");
+    sel.onchange = async () => {
+      const pick = sel.value;
+      try { if (I) await I.init(pick); } catch (e) { /* noop */ }
+      // As picked: /me/prefs checks the same list, only the dashboard reads it (no uiLangForServer).
+      fetch("/me/prefs", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ui_lang: pick }) }).catch(() => {});
+    };
+    wrap.hidden = false;
+  }
+  // The box that orders the menu (reorder-dialog.js with groups), opened from the account's Account page. Rows move
+  // inside their group, Chat stays first, the groups keep their order; "Back to the default order" and Save.
+  function openMenuOrder() {
+    const R = window.JavisReorder, L = window.JavisRailLayout;
+    if (!R || !L) return;
+    const toBox = (gs) => gs.map(g => {
+      const def = RAIL_GROUPS.find(x => x.id === g.id) || {};
+      const items = g.ids.filter(id => !RAIL_AN.has(id)).map(railItem).filter(Boolean)
+        .map(it => ({ id: it.id, label: it.label, icon: it.plugin ? it.src.icon : (VIEW_ICON[it.id] || "") }));
+      return { id: g.id, label: def.label || g.id, icon: GICON_NAME[g.id] || "", items };
+    }).filter(g => g.items.length);
+    const info = "<ul><li>" + esc(t("menu_order.tip_1")) + "</li><li>" + esc(t("menu_order.tip_2")) + "</li><li>" +
+      esc(t("menu_order.tip_3")) + "</li></ul>";
+    R.open({
+      title: t("menu_order.title"), info,
+      groups: toBox(railGroupIds()), defaults: toBox(railGroupIds(false)),
+      fixed: RAIL_TOP.map(id => ({ label: t(`page.${id}.label`), icon: VIEW_ICON[id] || "" })),
+      fixedLabel: t("menu_order.always_first"),
+      save: async (ids, groups) => {
+        const mine = groups.map(g => ({ id: g.id, ids: g.items.map(x => x.id) }));
+        // Both sides without hidden pages, so the default order still saves as null.
+        const shown = railGroupIds(false).map(g => ({ id: g.id, ids: g.ids.filter(id => !RAIL_AN.has(id)) }));
+        const order = L.orderToSave(mine, shown);
+        try {
+          const r = await fetch("/me/prefs", { method: "POST", credentials: "same-origin",
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify({ menu_order: order.length ? order : null }) });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok || !d.ok) return d.error || t("reorder.save_err");
+        } catch (e) { return t("reorder.save_err"); }
+        _menuOrder = order.length ? order : null;
+        _railTick();
+        toast(t("menu_order.saved"));
+        return "";
+      },
+    });
+  }
+  async function loadPluginMenu() {
+    const L = window.JavisRailLayout;
+    if (!L) return;
+    let raw = [];
+    try {
+      const r = await fetch("/ui/plugin-menu", { credentials: "same-origin" });
+      raw = r.ok ? ((await r.json()) || {}).items : [];
+    } catch (e) { return; }
+    _railPlugins = L.pluginItems(raw);
+    _railPlugins.forEach(p => { try { if (window.JavisI18n && JavisI18n.addStrings) JavisI18n.addStrings(p.strings); } catch (e) {} });
+    try { const s = Alpine.store("nav"); s.i18nTick++; } catch (e) {}
+  }
   // Trả về [{label, foot, items:[...]}], bỏ id không tồn tại. Mục nào chưa xếp nhóm → dồn vào "Khác".
   function railGroups() {
     const seen = new Set(RAIL_TOP);
-    const top = RAIL_TOP.map(id => RAIL_BY_ID[id]).filter(Boolean);
+    const top = RAIL_TOP.filter(pageOpen).map(id => RAIL_BY_ID[id]).filter(Boolean);
+    const idsOf = Object.fromEntries(railGroupIds().map(g => [g.id, g.ids]));
     const groups = RAIL_GROUPS.map(g => {
-      const items = (g.ids || [])
-        .map(id => { seen.add(id); return RAIL_AN.has(id) ? null : RAIL_BY_ID[id]; })
+      const items = (idsOf[g.id] || g.ids || [])
+        .map(id => { seen.add(id); return RAIL_AN.has(id) ? null : railItem(id); })
         .filter(Boolean);
       return { label: g.label, icon: g.icon || "", foot: !!g.foot, items };
     }).filter(g => g.items.length);
@@ -168,7 +291,7 @@
     // nào, nên `seen` không bao giờ chứa nó, nên nó rơi vào nhánh "dồn vào nhóm cuối" và
     // hiện ra ở cuối nhóm Hệ thống - đúng chỗ chẳng ai ngờ (chủ repo thấy 21/09). Chú thích
     // của RAIL_AN thì vẫn khẳng định nó đã bị ẩn.
-    const rest = RAIL_ITEMS.filter(i => !seen.has(i.id) && !RAIL_AN.has(i.id));
+    const rest = RAIL_ITEMS.filter(i => !seen.has(i.id) && !RAIL_AN.has(i.id)).filter(i => pageOpen(i.id));
     if (rest.length) {
       const foot = groups.find(g => g.foot);
       if (foot) foot.items.push(...rest); else groups.push({ label: t("nav.group.khac"), foot: false, items: rest });
@@ -181,7 +304,8 @@
   function groupLabelOf(id) {
     if (RAIL_TOP.includes(id)) return "";   // a top row belongs to no group: leave the open group as it is
     if (["pet", "usage", "logs", "runtime"].includes(id)) id = "settings";
-    const g = RAIL_GROUPS.find(gr => (gr.ids || []).includes(id));
+    const p = _railPlugins.find(x => x.id === id);
+    const g = RAIL_GROUPS.find(gr => (p ? gr.id === p.group : (gr.ids || []).includes(id)));
     return g ? g.label : (RAIL_GROUPS.find(gr => gr.id === "bo_nao") || RAIL_GROUPS[0] || {}).label || "";
   }
 
@@ -199,6 +323,41 @@
       return rieng === `page.${id}.title` ? t(`page.${id}.label`) : rieng;
     },
   }]));
+
+  // E2 (2026-12-17): a plugin's page, opened from its menu item, inside the Javis frame (top bar, bell and menu stay).
+  // The page is the plugin's own, same origin, so it reads the dashboard's theme and font itself (javis.gate 2.2.2
+  // shows how); a theme change here is passed on to it at once. The page draws no title: the menu item is lit.
+  function renderPluginPage(el, id) {
+    const item = railItem(id);
+    el.classList.add("cview-flush");
+    _pageLeave = () => { el.classList.remove("cview-flush"); };
+    if (!item) {
+      el.innerHTML = '<div class="plugin-gone">' + esc(window.t("rail.plugin_gone")) + "</div>";
+      return;
+    }
+    el.innerHTML = '<iframe class="plugin-frame" src="' + esc(item.path) + '" title="' + esc(item.label) + '"></iframe>';
+    const frame = el.querySelector("iframe");
+    const passTheme = () => {
+      try {
+        const doc = frame.contentDocument;
+        if (doc && doc.documentElement) {
+          doc.documentElement.setAttribute("data-theme",
+            document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
+        }
+      } catch (e) {}
+    };
+    // A page that forbids being framed (X-Frame-Options: DENY, like the Javis Gate sign-in pages) loads as an error
+    // the dashboard cannot read: say so and offer the page in a tab of its own, never a blank area.
+    frame.addEventListener("load", () => {
+      let own = false;
+      try { own = !!(frame.contentDocument && frame.contentDocument.location.pathname.indexOf("/ext/") === 0); } catch (e) {}
+      if (own || el.querySelector(".plugin-gone")) return;
+      el.insertAdjacentHTML("afterbegin", '<div class="plugin-gone">' + esc(window.t("rail.plugin_no_frame")) +
+        ' <a href="' + esc(item.path) + '" target="_blank" rel="noopener">' + esc(window.t("rail.plugin_open_tab")) + "</a></div>");
+    });
+    window.addEventListener("javis-theme-change", passTheme);
+    _pageLeave = () => { window.removeEventListener("javis-theme-change", passTheme); el.classList.remove("cview-flush"); };
+  }
 
   // Trang tách từ Studio cũ - render container rồi gọi loader trong studio.js (window.JavisStudio).
   const STUDIO_PAGES = ["skills"];
@@ -381,6 +540,8 @@
   // conversations.js loads lazily: go to its page, wait (up to ~15 s) until it is there, then open the chat.
   async function openConvLink(id) {
     Alpine.store("nav").go("conversations");
+    // A member cannot open that page (it shows the "only the owner" line): no wait for a module that never loads.
+    if (!pageOpen("conversations")) return false;
     for (let i = 0; i < 150; i++) {
       const C = window.JavisConversations;
       if (C && typeof C.mo === "function") { C.mo({ tab: "inbox", conv: id }); return true; }
@@ -392,6 +553,7 @@
   // this brain does not have leaves the reader on the Tasks page with a line saying so, never on a blank screen.
   async function openTaskLink(id) {
     Alpine.store("nav").go("tasks");
+    if (!pageOpen("tasks")) return false;   // a member: the "only the owner" line, no wait and no "link missing" toast
     for (let i = 0; i < 150; i++) {
       const nv = window.JavisTasks;
       if (nv && typeof nv.ready === "function" && nv.ready() && typeof nv.openItem === "function") {
@@ -405,17 +567,53 @@
     return false;
   }
   const TRANG_CUOI_KEY = "javis_last_page";
+  // The pseudo page a member lands on for a page only the owner can use (navigateTo, renderPage).
+  const OWNER_ONLY_PAGE = "owner-only";
+  function renderOwnerOnly(el) {
+    // data-i18n: on a cold load this can draw before the dictionary is in; applyDom fills the words in then.
+    el.innerHTML = '<div class="owner-only"><p data-i18n="rail.owner_only">' + esc(window.t("rail.owner_only")) + '</p>' +
+      '<button type="button" class="owner-only-back">' + ic("message-circle") + ' <span data-i18n="rail.back_to_chat">' +
+      esc(window.t("rail.back_to_chat")) + "</span></button></div>";
+    const b = el.querySelector(".owner-only-back");
+    if (b) b.onclick = () => Alpine.store("nav").go("chat");
+  }
   function khoiPhucTrang() {
-    let id = "home";
+    let id = isMember() ? "chat" : "home";
     try {
       const saved = localStorage.getItem(TRANG_CUOI_KEY);
       const resolved = TRANG_GOP[saved] || saved;
-      if (resolved === "chat" || resolved === "workspace") id = resolved;
+      // A member's saved page that it cannot open (an owner's "workspace" on a shared browser) lands on Chat.
+      if ((resolved === "chat" || resolved === "workspace") && pageOpen(resolved)) id = resolved;
     } catch (e) {}
     const store = Alpine.store("nav");
     // The menu shows where the owner lands. Chat stands alone, so it keeps the group that was open last.
     const landGroup = groupLabelOf(id); if (landGroup) store.openGroup = landGroup;
     navigateTo(id);
+  }
+  // Local diagnostic ring: time to the first frame after a page renderer returns.
+  // This is not INP. Async panels may still update. Never store URLs, account or brain names.
+  const navigationSamples = [];
+  window.JavisPagePerformance = { samples: () => navigationSamples.map(x => ({ ...x })) };
+  // Reuse the viewport together with the fetch cache, without retaining handlers or forms.
+  const viewports = new Map();
+  function saveViewport(id, view) {
+    if (!view || !["mcp", "share", "learn", "models", "plugins", "skills"].includes(id)) return;
+    viewports.delete(id);
+    if (view.scrollTop > 0) viewports.set(id, view.scrollTop);
+    if (viewports.size > 4) viewports.delete(viewports.keys().next().value);
+  }
+  function restoreViewport(id, view) {
+    if (view && viewports.has(id) && !view.scrollTop) view.scrollTop = viewports.get(id);
+  }
+  function trackNavigation(id, start, rendered) {
+    if (!Object.prototype.hasOwnProperty.call(RAIL_BY_ID, id) || document.hidden) return;
+    const gen = _renderGen;
+    Promise.resolve(rendered).then(() => requestAnimationFrame(() => {
+      if (gen !== _renderGen || document.hidden || Alpine.store("nav").active !== id) return;
+      if (!_pageTouched) restoreViewport(id, body());
+      navigationSamples.push({ page: id, ms: Math.round(performance.now() - start) });
+      if (navigationSamples.length > 80) navigationSamples.shift();
+    })).catch(() => {});
   }
   function navigateTo(id) {
     // Trang Chatbot là TAB của trang Hội thoại từ 0.61.0: nhớ tab rồi đi tới trang đó.
@@ -431,11 +629,15 @@
     let tab = oldTab || (id === "settings" ? arguments[2] || "general" : null);
     if (tab && !["general", "voice", "pet", "usage", "updates"].includes(tab)) tab = "general";
     if (oldTab) id = "settings";
+    // A page a member cannot use (a link, a voice command, an old bookmark): the "only the owner" line in its place.
+    if (!pageOpen(id)) { id = OWNER_ONLY_PAGE; tab = null; }
     if (store.active === id && (!tab || store.settingsTab === tab)) return;
     // A page holding unsaved edits (the mascot menu card) asks first: OK drops them, Cancel stays on the page.
     if (window.JavisLeaveGuard && !window.JavisLeaveGuard.ok()) return;
+    const start = window.performance?.now();
     const swap = () => {
       const leave = _pageLeave; _pageLeave = null;
+      if (start != null) saveViewport(store.active, body());
       if (leave) { try { leave(); } catch (e) {} }   // dọn trang cũ trước khi thay nội dung
       // (Trước 0.12.4 ở đây còn một nhát thu lớp chat phóng to. Lớp nổi đó đã bỏ - phóng to
       // giờ là chuyển hẳn sang trang Trò chuyện, và _pageLeave ở trên đã trả node về HUD.)
@@ -453,7 +655,10 @@
       document.body.classList.toggle("in-console", id !== "home");
       // Rời trang Cài đặt → cất #quickSet về holder TRƯỚC khi cviewBody bị ghi đè (giữ node + handler).
       if (id !== "settings") parkQuickSet(true);
-      if (id !== "home") renderPage(id);
+      if (id !== "home") {
+        const rendered = renderPage(id);
+        if (start != null) trackNavigation(id, start, rendered);
+      }
       recomputeGraph();
     };
     // The page changes at once, with no cross-fade (2026-12-13). A View Transition on the document made the browser
@@ -722,6 +927,10 @@
     // fetch) nếu ghi trễ (el.innerHTML=...) sẽ ghi vào node cũ ĐÃ THÁO RỜI → vô hại, không phá
     // nội dung/nút của trang mới. Đặc biệt bảo vệ các node chat mà tab Trò chuyện mượn vào
     // cviewBody (trước đây bị 1 render async trễ xoá mất → chat vỡ). Cũng hết nháy nội dung cũ.
+    // A direct Files redraw skips navigateTo. Return the borrowed editor before detaching its host.
+    if (id === "files") {
+      if (document.getElementById("fmEdit")) _fmRoiTrang();
+    }
     const fresh = el.cloneNode(false); el.parentNode.replaceChild(fresh, el); el = fresh;
     // #936: the clone keeps every attribute. The Teams page marks this node data-localdrop (its own drop zone), so after a
     // visit there the Chat page, which borrows the chat into this same node, ignored every dropped file. A new page starts
@@ -750,6 +959,7 @@
       // 2026-11-09: the page's code is still on its way: the shared "Loading..." look, not the placeholder that read
       // "<page> - in development".
       el.innerHTML = `<div class="pg-loading pg-page">${esc(window.t("common.loading"))}</div>`;
+      if (window.JavisNapCham.remember && !isMember()) window.JavisNapCham.remember(nhomCan);
       await window.JavisNapCham.cho(nhomCan);
       if (gen !== _renderGen) return;
       el.innerHTML = "";
@@ -758,7 +968,9 @@
       }
       _tabHoiThoaiCho = "";
     }
+    if (id === OWNER_ONLY_PAGE || !pageOpen(id)) return renderOwnerOnly(el);
     if (id === "chat")     return renderChat(el);
+    if (String(id).indexOf("ext:") === 0) return renderPluginPage(el, id);
     if (id === "resources") {
       if (!window.JavisResources) {
         el.innerHTML = placeholder(id, window.t("res.error"));
@@ -1132,21 +1344,82 @@
 
   // Rời trang Tệp tin: TRẢ trình sửa về khoang não trước khi #cviewBody bị ghi đè, y như trang
   // Trò chuyện vẫn làm. Không trả là mất luôn node #noteEditor, và lần sau mở file ra trắng trơn.
+  let disposeFileList = null;
   function _fmRoiTrang() {
+    if (disposeFileList) disposeFileList();
+    disposeFileList = null;
     _neHideLocationSide();
     document.body.classList.remove("on-files");
     _fmSauKhiDong = null;
     _returnNoteEditor();
   }
 
+  // Large folders share the page scrollbar. Fixed row slots retain the scroll range even
+  // when the visible nodes change. Keep overlapping rows (and their buttons) in place.
+  function folderWindow(view, list, items, build) {
+    const top = document.createElement("div"), bottom = document.createElement("div");
+    const rows = new Map();
+    let frame = 0, first = -1, last = -1, height = 0, target = -1;
+    list.classList.add("fm-window");
+    list.replaceChildren(top, bottom);
+    function draw(at) {
+      frame = 0;
+      if (!list.isConnected || !view.clientHeight) return;
+      const size = parseFloat(getComputedStyle(list).getPropertyValue("--fm-slot")) || 52;
+      const offset = view.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      const start = Math.floor(offset / size);
+      const visible = Math.ceil(view.clientHeight / size) + 1;
+      const anchor = at == null ? start : at - Math.floor(visible / 2);
+      const lo = Math.max(0, Math.min(items.length - visible, anchor) - 8);
+      const hi = Math.min(items.length, Math.max(0, anchor) + visible + 8);
+      if (lo === first && hi === last && height === size) return;
+      first = lo; last = hi; height = size;
+      top.style.height = lo * size + "px";
+      bottom.style.height = (items.length - hi) * size + "px";
+      rows.forEach((node, i) => {
+        if (i < lo || i >= hi) { node.remove(); rows.delete(i); }
+      });
+      let next = bottom;
+      for (let i = hi - 1; i >= lo; i--) {
+        if (!rows.has(i)) {
+          const node = build(items[i]);
+          if (i === target) node.classList.add("fm-target");
+          list.insertBefore(node, next);
+          rows.set(i, node);
+        }
+        next = rows.get(i);
+      }
+    }
+    function schedule() { if (!frame) frame = requestAnimationFrame(() => draw()); }
+    view.addEventListener("scroll", schedule, { passive: true });
+    const resize = window.ResizeObserver && new ResizeObserver(schedule);
+    if (resize) resize.observe(view);
+    draw();
+    return {
+      reveal(name) {
+        target = items.findIndex(item => item.name === name);
+        if (target >= 0) draw(target);
+      },
+      stop() {
+        if (frame) cancelAnimationFrame(frame);
+        if (resize) resize.disconnect();
+        view.removeEventListener("scroll", schedule);
+        list.classList.remove("fm-window");
+      }
+    };
+  }
+
   async function renderFiles(el) {
     _injectExtraCss();
     let cur = "";
-    // Vào LẠI trang này trong khi trình sửa đang mượn khung của bản render cũ (openFilesAt gọi
-    // thẳng renderPage("files") nên _pageLeave không chạy) → trả node về trước, kẻo el.innerHTML
-    // bên dưới xoá luôn cả trình sửa.
-    if (document.getElementById("fmEdit")) _fmRoiTrang();
     document.body.classList.add("on-files");
+    let folder = null;
+    function stopFolder() {
+      if (folder) folder.stop();
+      folder = null;
+    }
+    let searchMode = "name", searchTimer = null, searchSeq = 0;
+    disposeFileList = () => { stopFolder(); clearTimeout(searchTimer); searchSeq++; };
     _pageLeave = _fmRoiTrang;
     const more = `<button class="s-btn-ghost fm-more" aria-label="${window.t("cs.vt_more")}">⋯</button>`;
     el.innerHTML = `<div class="fm-page">
@@ -1203,7 +1476,6 @@
     const IMG_EXTS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"];   // .svg = sửa text
     // URL tĩnh phục vụ file inline (ảnh hiện, pdf mở tab). dl=1 → ép tải về.
     const rawUrl = (rel, dl) => `/files/raw?brain=${encodeURIComponent(fbrain())}&path=${encodeURIComponent(rel)}${dl ? "&dl=1" : ""}`;
-    let searchMode = "name", searchTimer = null, searchSeq = 0;
     let homeRel = "";   // tiền tố nhà brain (server trả trong /files/list) - để cắt cho gọn khi hiện đường dẫn
 
     function resetSearchUi() {
@@ -1219,12 +1491,19 @@
     async function load(path) {
       // path === undefined → điểm vào mặc định (brain); "" = trần (ổ đĩa); chuỗi = tương đối trần
       resetSearchUi();
+      const seq = searchSeq;
+      stopFolder();
       missEl.innerHTML = "";
       listEl.innerHTML = `<div class="pg-loading">${esc(window.t("common.loading"))}</div>`;
       const qp = (path === undefined || path === null) ? "" : `&path=${encodeURIComponent(path)}`;
       let resp, d;
       try { resp = await fetch(`/files/list?brain=${encodeURIComponent(fbrain())}${qp}`); d = await resp.json().catch(() => ({})); }
-      catch (e) { listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">${window.t("cs.fm_conn_err")} ${esc(e.message)}</div>`; return null; }
+      catch (e) {
+        if (seq !== searchSeq || !el.isConnected) return null;
+        listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">${window.t("cs.fm_conn_err")} ${esc(e.message)}</div>`;
+        return null;
+      }
+      if (seq !== searchSeq || !el.isConnected) return null;
       if (!resp.ok || d.error) {
         const msg = d.error || (resp.status === 404
           ? window.t("cs.fm_err_404")
@@ -1247,7 +1526,8 @@
       crumb(d.root);
       const items = d.items || [];
       if (!items.length) listEl.innerHTML = `<div class="empty" style="padding:20px;text-align:center;color:var(--text3)">${window.t("cs.fm_empty_dir")}</div>`;
-      else { listEl.innerHTML = ""; items.forEach(it => listEl.appendChild(row(it))); }
+      else if (items.length > 120) folder = folderWindow(el, listEl, items, row);
+      else listEl.replaceChildren(...items.map(row));
       // Link trỏ vào chỗ không có gì: nói rõ đã tìm cái gì, đang đứng ở đâu, rồi tự đi tìm theo
       // TÊN (server khớp cả khi lệch dấu tiếng Việt) - tên trong chat hay khác tên trên đĩa.
       if (d.missing) khongThayFile(d.missing, d.home);
@@ -1363,6 +1643,7 @@
       searchInput.focus();
     }
     async function runSearch() {
+      stopFolder();
       searchTimer = null;
       const q = searchInput.value.trim();
       searchClear.hidden = !q;
@@ -1536,6 +1817,7 @@
     };
     // Sau khi nạp thư mục: cuộn tới đúng file mục tiêu + tô sáng để "tìm thấy vị trí" ngay.
     function revealFile(name) {
+      if (folder) folder.reveal(name);
       let hit = null;
       listEl.querySelectorAll(".fm-row").forEach(r => {
         r.classList.remove("fm-target");
@@ -1544,7 +1826,7 @@
       });
       if (!hit) return;
       hit.classList.add("fm-target");
-      try { hit.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {}
+      try { hit.scrollIntoView({ block: "center", behavior: folder ? "instant" : "smooth" }); } catch (e) {}
     }
     // Mở đúng vị trí một mục tiêu từ chat: path trong chat tương đối GỐC BRAIN, còn load() tính theo
     // TRẦN duyệt → cần ghép tiền tố brain (home) mà /files/list trả về.
@@ -2472,7 +2754,13 @@
         // cũng đã được sao lưu, tới lúc mất máy mới biết là không.
         const mq = r.media_bo_qua
           ? `<div style="color:var(--text3);font-size:12.5px;margin-top:3px">${esc(window.t("cs.bk_skipped", { so: r.media_bo_qua }))}${r.media_bytes ? " (" + _humanSize(r.media_bytes) + ")" : ""} ${esc(bkAnhOn ? window.t("cs.bk_skip_why_img") : window.t("cs.bk_skip_why_txt"))}${esc(window.t("cs.bk_skip_tail"))}</div>` : "";
-        el.querySelector("#bkStatus").innerHTML = `<span style="color:var(--green)">${CHECK_ICON} ${esc(window.t("cs.bk_sync_done"))}${bits.length ? " - " + esc(bits.join(", ")) : " - " + esc(window.t("cs.bk_synced_same"))}.</span>${cf}${mq}`;
+        // Text files over the per-file cap (issue #2513) are named: a dump left in a brain is usually a mistake.
+        const tm = r.text_skipped_sample || [];
+        const tq = r.text_skipped
+          ? `<div style="color:var(--text3);font-size:12.5px;margin-top:3px">${esc(window.t("cs.bk_text_skipped", { so: r.text_skipped, mb: r.text_max_mb || 50 }))}${tm.length ? ": " + esc(tm.slice(0, 3).join(", ")) + (r.text_skipped > 3 ? "..." : "") : ""}</div>` : "";
+        const uw = (r.oversized_dropped || []).length
+          ? `<div style="color:var(--text3);font-size:12.5px;margin-top:3px">${esc(window.t("cs.bk_unwedged", { so: r.oversized_dropped.length }))}</div>` : "";
+        el.querySelector("#bkStatus").innerHTML = `<span style="color:var(--green)">${CHECK_ICON} ${esc(window.t("cs.bk_sync_done"))}${bits.length ? " - " + esc(bits.join(", ")) : " - " + esc(window.t("cs.bk_synced_same"))}.</span>${cf}${mq}${tq}${uw}`;
       } else {
         el.querySelector("#bkStatus").innerHTML = `<span style="color:var(--red)">${ic("circle-x")} ${esc(r.error || window.t("app.err_low"))}</span>`;
       }
@@ -2997,12 +3285,21 @@
 
   async function renderChannels(el) {
     el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
-    const [s, ...stats] = await Promise.all([freshSettings(), ...ADMIN_CH.map(achFetch)]);
-    const state = {};
-    ADMIN_CH.forEach((def, i) => { state[def.key] = achState(def, stats[i]); });
     let cur = "";
     try { cur = localStorage.getItem(ACH_TAB_KEY) || ""; } catch (e) {}
-    if (!ADMIN_CH.some(c => c.key === cur)) {
+    const state = {}, reads = {};
+    const settings = freshSettings();
+    for (const def of ADMIN_CH) {
+      reads[def.key] = achFetch(def).then(data => {
+        const status = state[def.key] = achState(def, data);
+        const dot = el.querySelector(`#ach-tab-${def.key} .ach-dot`);
+        if (dot) dot.className = "ach-dot st-" + status.state;
+      });
+    }
+    const saved = ADMIN_CH.some(c => c.key === cur);
+    const [s] = await Promise.all([settings, saved ? reads[cur] : Promise.all(Object.values(reads))]);
+    if (!el.isConnected) return;
+    if (!saved) {
       // Lần đầu: mở kênh đang chạy (hoặc đang lỗi) đầu tiên, không thì Telegram.
       const live = ADMIN_CH.find(c => ["run", "err", "start"].includes(state[c.key].state));
       cur = live ? live.key : "telegram";
@@ -3013,7 +3310,7 @@
         <div class="ach-tabs" role="tablist" aria-label="${esc(t("page.channels.title"))}">
           ${ADMIN_CH.map(c => `<button type="button" role="tab" id="ach-tab-${c.key}" data-ach-tab="${c.key}"
             aria-controls="ach-panel" aria-selected="${c.key === cur}" tabindex="${c.key === cur ? 0 : -1}">
-            ${Icons.kenh(c.key, { size: "18px" })}<span>${esc(c.tab || c.title)}</span><i class="ach-dot st-${state[c.key].state}" aria-hidden="true"></i></button>`).join("")}
+            ${Icons.kenh(c.key, { size: "18px" })}<span>${esc(c.tab || c.title)}</span><i class="ach-dot st-${state[c.key]?.state || "pending"}" aria-hidden="true"></i></button>`).join("")}
         </div>
         <section id="ach-panel" class="ach-panel" role="tabpanel" tabindex="0"></section>
         <div class="ach-opt"><label for="achTrace"><input type="checkbox" id="achTrace"${(s.chat || {}).tool_trace === true ? " checked" : ""}> ${esc(t("ach.tool_trace"))}</label>${infoBtn()}</div>
@@ -3055,7 +3352,12 @@
         }
       });
       panel.setAttribute("aria-labelledby", "ach-tab-" + key);
-      achPanel(panel, ADMIN_CH.find(c => c.key === key), s, state, el);
+      const draw = () => achPanel(panel, ADMIN_CH.find(c => c.key === key), s, state, el);
+      if (state[key]) draw();
+      else {
+        panel.textContent = t("common.loading");
+        reads[key].then(() => { if (cur === key && el.isConnected) draw(); });
+      }
     };
     el.querySelectorAll("[data-ach-tab]").forEach(btn => {
       btn.onclick = () => select(btn.dataset.achTab, true);
@@ -3309,6 +3611,25 @@
   // ---- Trang Tài khoản: workspace + đăng nhập ----
   async function renderAccount(el) {
     el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
+    // D6 (2026-12-17): an account that is not the owner gets its own page (member-account.js, lazy group "account"):
+    // its name, its linked Telegram and Zalo chats. The owner's page below is about the install.
+    const who = window.JavisAccount ? await window.JavisAccount.ready : null;
+    if (who && who.member) {
+      const gen = _renderGen;
+      if (window.JavisNapCham) await window.JavisNapCham.cho("account");
+      if (gen !== _renderGen) return;
+      if (window.JavisMemberAccount) {
+        // D7: the row that opens the menu order.
+        window.JavisMemberAccount.addRow({
+          id: "menu-order", onClick: openMenuOrder,
+          html: () => '<span class="ma-ico">' + ic("menu") + '</span><span class="ma-t">' + esc(t("menu_order.title")) +
+            '</span><span class="ma-chev">' + ic("chevron-right") + "</span>",
+        });
+        return window.JavisMemberAccount.render(el);
+      }
+      el.innerHTML = placeholder("account", window.t("cs.mod_not_ready", { ten: "member-account.js" }));
+      return;
+    }
     const s = await freshSettings();
     const auth = s.auth || {};
     // 2026-11-09 (owner): Security has its own tab: account state, 2FA, devices signed in, sign-in history.
@@ -4842,7 +5163,7 @@
         try { localStorage.setItem("javis_rail_collapsed", this.collapsed ? "1" : "0"); } catch (e) {}
       },
       go(id) {
-        const item = RAIL_ITEMS.find(i => i.id === id);
+        const item = railItem(id);
         if (item && item.launch) { item.launch(); recomputeGraph(); return; }  // launcher: không đổi view
         const gl = groupLabelOf(id); if (gl) this.openGroup = gl;   // giữ nhóm chứa mục vừa mở luôn bung ra
         navigateTo(id);
@@ -6294,7 +6615,8 @@
   // and the two then share one request (fetch-gop.js). Every later poll asks for the newest answer on its own.
   async function refreshEngineBanner(shared) {
     const b = document.getElementById("engineBanner");
-    if (!b) return;
+    // /connect/health is the owner's (member dashboard, 2026-12-17).
+    if (!b || (window.JavisAccount && window.JavisAccount.member())) return;
     let d;
     try {
       const r = await fetch("/connect/health", shared === true ? undefined : { cache: "no-store" });
@@ -6325,6 +6647,8 @@
 
   function boot() {
     document.body.classList.add("has-rail");
+    loadPluginMenu();   // E2: the plugins' menu items (none: nothing changes)
+    loadMenuOrder();    // D7: an account's own menu order (the owner keeps the app's)
     // Áp lại trạng thái thu gọn panel Vault ĐÃ LƯU ngay lúc tải trang (nút bấm gắn trong
     // _vtWire, nhưng chờ tới đó mới áp thì panel nháy to rồi mới thu).
     try { if (localStorage.getItem("javis_vault_thu") === "1") document.body.classList.add("vault-thu"); } catch (e) {}
@@ -6338,6 +6662,9 @@
     if (cct) cct.onclick = () => datChatColThu(true);
     if (ccm) ccm.onclick = () => datChatColThu(false);
     try { if (localStorage.getItem("javis_chatcol_thu") === "1") document.body.classList.add("chatcol-thu"); } catch (e) {}
+    // A member's page asks no owner route (member dashboard, 2026-12-17): no engine banner, no version, no settings
+    // read, no vault tree. The owner's start-up is unchanged.
+    const member = isMember();
     refreshEngineBanner(true);
     setInterval(refreshEngineBanner, 90000);
     // Báo "chưa kết nối" mà không đưa được người ta tới chỗ kết nối thì chỉ là than phiền.
@@ -6350,7 +6677,7 @@
       let verTam = APP_VERSION;
       try { verTam = JSON.parse(document.getElementById("javis-fresh").textContent).version || APP_VERSION; } catch (e) {}
       ver.textContent = "v" + verTam;
-      fetch("/version").then(r => r.json()).then(d => { if (d && d.current) ver.textContent = "v" + d.current; }).catch(() => {});
+      if (!member) fetch("/version").then(r => r.json()).then(d => { if (d && d.current) ver.textContent = "v" + d.current; }).catch(() => {});
     }
     // Theo dõi Studio mở/đóng → bật/tắt graph theo
     const st = document.getElementById("studio");
@@ -6361,8 +6688,11 @@
     // Đổi brain (Select Brain) → nạp lại trang quản lý đang xem theo brain mới (không cần F5)
     const gs = document.getElementById("graphSource");
     if (gs) gs.addEventListener("change", () => {
+      viewports.clear();
+      if (window.JavisFetchGop && window.JavisFetchGop.forget) window.JavisFetchGop.forget();
       const active = Alpine.store("nav").active;
       if (active !== "home") renderPage(active);
+      if (isMember()) return;
       // Cây vault ở cột trái sống ngoài hệ cview → tự làm mới theo brain mới
       _vtCache.clear(); _vtIndex = null; _vtActivePath = null; renderVaultTree();
       // Ghim của brain cũ trỏ ra ngoài brain mới → bỏ, kẻo Javis sửa nhầm file brain khác.
@@ -6372,7 +6702,7 @@
     });
 
     // Cột trái = Vault explorer (luôn có trong DOM ở màn home) → nạp cây ngay khi khởi động
-    renderVaultTree();
+    if (!member) renderVaultTree();
     initRailTooltip();   // tooltip nhanh cho rail thu gọn
     // Trang đầu của thiết bị là Trò chuyện; các lần sau quay lại đúng khung đang dùng.
     // Khôi phục ngay, trước các lời gọi mạng ở freshSettings, để tránh nháy màn Javis.
@@ -6410,6 +6740,17 @@
     };
     window.addEventListener("hashchange", runDeepLink);
 
+    if (member) {
+      // A saved or default group the member's menu does not have opens the first one it has, so Account is in sight.
+      try {
+        const nav = Alpine.store("nav"), mine = railGroupIds().filter(g => g.ids.length).map(g => g.id);
+        if (nav.opened && mine.indexOf(nav.opened) < 0) nav.opened = mine[0] || "";
+      } catch (e) {}
+      graphEnabled = false;
+      recomputeGraph();
+      runDeepLink();
+      return;
+    }
     freshSettings().then(async s => {
       // Máy này CHƯA chọn ngôn ngữ (i18n đang đoán theo trình duyệt): ngôn ngữ đã lưu trên
       // server thắng phần đoán. Không có bước này thì người dùng Việt cũ có trình duyệt để
